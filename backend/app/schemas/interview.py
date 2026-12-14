@@ -37,6 +37,9 @@ class QuestionResponseIn(BaseModel):
     duration_seconds: Optional[int] = None
     audio_present: Optional[bool] = False
     video_present: Optional[bool] = False
+    eye_contact_pct: Optional[float] = None
+    dominant_emotion: Optional[str] = None
+    hesitation_count: Optional[int] = None
 
 class InterviewSessionOut(BaseModel):
     id: int

@@ -1,8 +1,15 @@
+import base64
+import io
 from typing import List, Optional
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+import httpx
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
+
+from app.core.config import settings
 
 from app.core.database import get_db
 from app.models.user import User, UserRole
@@ -15,6 +22,8 @@ from app.schemas.interview import (
 )
 from app.services.interview_generator import generate_interview_questions
 from app.services.scoring_engine import compute_session_scores
+from app.services.speech_analyzer import analyze_speech
+from app.services.vision_analyzer import analyze_behavior
 from app.api.deps import get_current_user, require_roles, log_activity
 
 router = APIRouter()
@@ -234,12 +243,24 @@ def submit_question_answer(
     responses = list(session.responses or [])
     # Update or append response
     existing_idx = next((i for i, r in enumerate(responses) if r.get("question_id") == answer_in.question_id), None)
+    duration_sec = answer_in.duration_seconds or 0
+    speech_analysis = analyze_speech(answer_in.answer_text or "", duration_sec)
+    vision_analysis = analyze_behavior(
+        audio_present=bool(answer_in.audio_present),
+        video_present=bool(answer_in.video_present),
+        eye_contact_pct=answer_in.eye_contact_pct,
+        dominant_emotion=answer_in.dominant_emotion,
+        hesitation_count=answer_in.hesitation_count,
+    )
+
     response_entry = {
         "question_id": answer_in.question_id,
         "answer_text": answer_in.answer_text,
-        "duration_seconds": answer_in.duration_seconds or 0,
+        "duration_seconds": duration_sec,
         "audio_present": answer_in.audio_present,
         "video_present": answer_in.video_present,
+        "speech_analysis": speech_analysis,
+        "vision_analysis": vision_analysis,
         "submitted_at": datetime.now(timezone.utc).isoformat()
     }
     if existing_idx is not None:
@@ -334,4 +355,155 @@ def reattempt_session(
     db.refresh(session)
     log_activity(db, "SESSION_REATTEMPT", user_id=current_user.id, details={"session_id": session.id}, request=request)
     return InterviewSessionOut.model_validate(session)
+
+
+@router.post("/transcribe")
+async def transcribe_audio(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+):
+    """Transcribe spoken audio using Gemini multimodal API (cross-browser STT fallback)."""
+    if not settings.GEMINI_API_KEY:
+        raise HTTPException(status_code=503, detail="GEMINI_API_KEY is not configured")
+
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        return {"transcript": ""}
+
+    b64_audio = base64.b64encode(audio_bytes).decode("utf-8")
+    mime_type = file.content_type or "audio/webm"
+
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.GEMINI_MODEL}:generateContent?key={settings.GEMINI_API_KEY}"
+    )
+    payload = {
+        "contents": [{
+            "parts": [
+                {"text": "Transcribe the following spoken audio accurately. Return only the transcribed text, nothing else."},
+                {"inlineData": {"mimeType": mime_type, "data": b64_audio}},
+            ]
+        }]
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(url, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+        transcript = (
+            data.get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts", [{}])[0]
+            .get("text", "")
+            .strip()
+        )
+        return {"transcript": transcript}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Transcription failed: {exc}")
+
+
+class AIReplyRequest(BaseModel):
+    question: str
+    user_message: str
+    expected_keywords: List[str] = []
+
+
+@router.post("/sessions/{session_id}/ai-reply")
+async def get_ai_interviewer_reply(
+    session_id: int,
+    body: AIReplyRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Generate a concise, context-aware conversational reply from the AI interviewer."""
+    session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Interview session not found")
+
+    if not settings.GEMINI_API_KEY:
+        return {"reply": "Thank you for sharing that. Please continue or submit your answer when ready."}
+
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.GEMINI_MODEL}:generateContent?key={settings.GEMINI_API_KEY}"
+    )
+    kw_str = ", ".join(body.expected_keywords) if body.expected_keywords else "general technical depth"
+    prompt = (
+        f"You are a senior AI interviewer conducting a '{session.difficulty}' '{session.interview_type}' "
+        f"interview for '{session.title}'.\n"
+        f"Current question: {body.question}\n"
+        f"Expected concepts to probe: {kw_str}\n"
+        f"Candidate just said: {body.user_message}\n\n"
+        "Respond naturally in 1-2 short sentences: acknowledge the specific technical points they covered, "
+        "and if any key concepts are still missing or vague, ask a targeted follow-up question."
+    )
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
+            resp.raise_for_status()
+            data = resp.json()
+        reply = (
+            data.get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts", [{}])[0]
+            .get("text", "")
+            .strip()
+        )
+        return {"reply": reply or "Got it, please go ahead!"}
+    except Exception:
+        return {"reply": "Thank you, please continue with your answer."}
+
+
+@router.post("/sessions/{session_id}/livekit-token")
+def get_livekit_token(
+    session_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Mint a LiveKit room access token for real-time VAD + STT."""
+    if not settings.LIVEKIT_URL or not settings.LIVEKIT_API_KEY or not settings.LIVEKIT_API_SECRET:
+        raise HTTPException(status_code=503, detail="LiveKit credentials are not configured")
+
+    session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Interview session not found")
+
+    from livekit import api as lk_api
+
+    room_name = f"smarthire-session-{session_id}"
+    token = (
+        lk_api.AccessToken(settings.LIVEKIT_API_KEY, settings.LIVEKIT_API_SECRET)
+        .with_identity(f"candidate-{current_user.id}")
+        .with_name(current_user.full_name or current_user.email)
+        .with_grants(lk_api.VideoGrants(room_join=True, room=room_name))
+        .to_jwt()
+    )
+    return {
+        "token": token,
+        "url": settings.LIVEKIT_URL,
+        "room_name": room_name,
+    }
+
+
+class TTSRequest(BaseModel):
+    text: str
+
+
+@router.post("/tts")
+def synthesize_google_tts(
+    body: TTSRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Synthesize speech audio using Google TTS (gTTS) and return MP3 stream."""
+    if not body.text or not body.text.strip():
+        raise HTTPException(status_code=400, detail="Text is required")
+
+    from gtts import gTTS
+
+    buf = io.BytesIO()
+    tts = gTTS(text=body.text.strip(), lang="en", slow=False)
+    tts.write_to_fp(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="audio/mpeg")
 

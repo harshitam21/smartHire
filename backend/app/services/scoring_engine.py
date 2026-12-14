@@ -359,6 +359,14 @@ def compute_session_scores(
         cn_score = _score_confidence_for_question(duration, time_limit, audio, video, answer_text)
         p_score = _score_professionalism_for_question(duration, time_limit, answer_text)
 
+        # Incorporate Milestone 3 speech & vision telemetry if available
+        speech_data = resp.get("speech_analysis") or {}
+        vision_data = resp.get("vision_analysis") or {}
+        if speech_data.get("clarity_score") is not None and answer_text.strip():
+            c_score = round((c_score * 0.6) + (speech_data["clarity_score"] * 0.4), 1)
+        if vision_data.get("behavioral_confidence_score") is not None and answer_text.strip():
+            cn_score = round((cn_score * 0.5) + (vision_data["behavioral_confidence_score"] * 0.5), 1)
+
         q_overall = round(t_score * 0.30 + cn_score * 0.25 + c_score * 0.30 + p_score * 0.15, 1)
 
         metric = {
@@ -419,5 +427,14 @@ def compute_session_scores(
                 "technical": 0.30,
                 "professionalism": 0.15,
             },
+            "practice_recommendations": [
+                "Complete 2–3 timed mock interviews per week focusing on concise 90-second answers.",
+                "Record and review your responses to reduce filler words and maintain steady eye contact.",
+            ],
+            "learning_resources": [
+                "STAR Method Behavioral Interview Guide",
+                "System Design & Core Fundamentals Flashcards",
+                "Public Speaking & Vocal Pacing Exercises (120–150 WPM)",
+            ],
         },
     }

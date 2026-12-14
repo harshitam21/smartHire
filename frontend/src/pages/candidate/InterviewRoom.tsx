@@ -8,6 +8,8 @@ import {
 import api from '../../lib/api';
 import toast from 'react-hot-toast';
 import type { InterviewSession, InterviewQuestion } from '../../types';
+import { getFaceLandmarker, analyzeVideoFrame } from '../../lib/faceMonitor';
+import { Room, RoomEvent } from 'livekit-client';
 
 export default function InterviewRoom() {
   const { sessionId } = useParams<{ sessionId: string }>();
@@ -30,6 +32,24 @@ export default function InterviewRoom() {
   // Timer state
   const [secondsLeft, setSecondsLeft] = useState<number>(120);
   const [isTimerRunning, setIsTimerRunning] = useState(false);
+
+  // Milestone 3: Live Speech-to-Text & AI Monitoring Telemetry
+  const [isListening, setIsListening] = useState(false);
+  const [interimTranscript, setInterimTranscript] = useState('');
+  const [sttSupported, setSttSupported] = useState(true);
+  const [aiVoiceEnabled] = useState(true);
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [aiReply, setAiReply] = useState<string>('');
+  const [isAiReplying, setIsAiReplying] = useState(false);
+  const [livekitConnected, setLivekitConnected] = useState(false);
+  const [eyeContactPct, setEyeContactPct] = useState<number>(92);
+  const [dominantEmotion, setDominantEmotion] = useState<string>('Confident / Attentive');
+  const recognitionRef = useRef<any>(null);
+  const livekitRoomRef = useRef<Room | null>(null);
+  const lastFinalTranscriptRef = useRef<string>('');
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
 
   // Fetch session data
   const fetchSession = async () => {
@@ -67,7 +87,11 @@ export default function InterviewRoom() {
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
           stream = await navigator.mediaDevices.getUserMedia({
             video: { width: { ideal: 640 }, height: { ideal: 480 } },
-            audio: true
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            }
           });
           setMediaStream(stream);
           if (videoRef.current) {
@@ -114,7 +138,391 @@ export default function InterviewRoom() {
     };
   }, [isTimerRunning, secondsLeft]);
 
-  // Toggle Camera (stops hardware track on off, re-acquires on on)
+  // Milestone 3: AI Interviewer Voice (only when LiveKit is not handling audio)
+  useEffect(() => {
+    if (
+      livekitConnected ||
+      !aiVoiceEnabled ||
+      session?.status !== 'in_progress' ||
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window)
+    ) {
+      return;
+    }
+    const q = session?.questions?.[currentQuestionIndex];
+    if (!q?.question) return;
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(q.question);
+    utterance.rate = 1.0;
+    utterance.pitch = 1.0;
+    window.speechSynthesis.speak(utterance);
+
+    return () => {
+      window.speechSynthesis.cancel();
+    };
+  }, [session?.status, currentQuestionIndex, aiVoiceEnabled]);
+
+  // Milestone 3: Real-time Speech-to-Text (Web Speech API fallback ONLY when LiveKit is not connected)
+  useEffect(() => {
+    const SpeechRecognition =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      setSttSupported(false);
+      setIsListening(false);
+      return;
+    }
+    setSttSupported(true);
+
+    if (livekitConnected || session?.status !== 'in_progress' || !micActive) {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch {}
+        recognitionRef.current = null;
+      }
+      setIsListening(false);
+      setInterimTranscript('');
+      return;
+    }
+
+    let shouldRestart = true;
+    const recognition = new SpeechRecognition();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = 'en-US';
+
+    recognition.onstart = () => setIsListening(true);
+    recognition.onerror = () => setIsListening(false);
+    recognition.onend = () => {
+      setIsListening(false);
+      if (shouldRestart) {
+        try { recognition.start(); } catch {}
+      }
+    };
+    recognition.onresult = (event: any) => {
+      let finalChunk = '';
+      let interimChunk = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const text = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalChunk += text + ' ';
+        } else {
+          interimChunk += text;
+        }
+      }
+      setInterimTranscript(interimChunk);
+      if (finalChunk.trim()) {
+        setAnswerText(prev => (prev ? `${prev.trimEnd()} ${finalChunk.trim()}` : finalChunk.trim()));
+      }
+    };
+
+    try {
+      recognition.start();
+      recognitionRef.current = recognition;
+    } catch {}
+
+    return () => {
+      shouldRestart = false;
+      try { recognition.stop(); } catch {}
+      setIsListening(false);
+      setInterimTranscript('');
+    };
+  }, [livekitConnected, session?.status, micActive]);
+
+  // Milestone 3: Real-time MediaPipe FaceLandmarker Eye-Contact & Emotion tracking
+  useEffect(() => {
+    if (!cameraActive) {
+      setEyeContactPct(0);
+      setDominantEmotion('Camera Off');
+      return;
+    }
+
+    let cancelled = false;
+    let intervalId: any = null;
+    const eyeHistory: boolean[] = [];
+
+    (async () => {
+      const landmarker = await getFaceLandmarker();
+      if (cancelled || !landmarker) return;
+
+      intervalId = setInterval(() => {
+        if (!videoRef.current || videoRef.current.readyState < 2) return;
+        const sample = analyzeVideoFrame(landmarker, videoRef.current);
+
+        eyeHistory.push(sample.lookingAtCamera);
+        if (eyeHistory.length > 20) eyeHistory.shift();
+        const pct = Math.round(
+          (eyeHistory.filter(Boolean).length / eyeHistory.length) * 100
+        );
+        setEyeContactPct(pct);
+
+        const labelMap: Record<string, string> = {
+          confident: 'Confident / Engaged',
+          focused: 'Focused / Attentive',
+          neutral: 'Calm / Neutral',
+          nervous: 'Tense / Nervous',
+          no_face: 'No Face Detected',
+        };
+        setDominantEmotion(labelMap[sample.emotion] || 'Focused / Attentive');
+      }, 500);
+    })();
+
+    return () => {
+      cancelled = true;
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [cameraActive]);
+
+  // Milestone 3: Fast instant TTS (browser speechSynthesis first, gTTS fallback)
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speakText = async (text: string) => {
+    if (!aiVoiceEnabled || !text.trim()) return;
+    if (ttsAudioRef.current) {
+      ttsAudioRef.current.pause();
+      ttsAudioRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 1.05;
+      window.speechSynthesis.speak(u);
+      return;
+    }
+    try {
+      const resp = await api.post('/interviews/tts', { text }, { responseType: 'blob' });
+      const url = URL.createObjectURL(resp.data);
+      const audio = new Audio(url);
+      ttsAudioRef.current = audio;
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play();
+    } catch {}
+  };
+
+  // LiveKit Room connection for real-time VAD & STT
+  useEffect(() => {
+    if (session?.status !== 'in_progress' || !micActive) return;
+
+    let room: Room | null = null;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const { data } = await api.post(`/interviews/sessions/${sessionId}/livekit-token`);
+        if (cancelled || !data?.token || !data?.url) return;
+
+        room = new Room();
+        const attachedAudioEls: HTMLMediaElement[] = [];
+
+        const markAgentConnected = (identity?: string) => {
+          if (!cancelled && identity && identity.startsWith('agent-')) {
+            setLivekitConnected(true);
+          }
+        };
+
+        room.on(RoomEvent.ParticipantConnected, (participant) => {
+          markAgentConnected(participant.identity);
+        });
+
+        room.on(RoomEvent.TrackSubscribed, (track, _pub, participant) => {
+          markAgentConnected(participant?.identity);
+          if (track.kind === 'audio') {
+            const el = track.attach();
+            el.autoplay = true;
+            document.body.appendChild(el);
+            attachedAudioEls.push(el);
+          }
+        });
+
+        room.on(RoomEvent.DataReceived, (payload: Uint8Array, _participant, _kind, topic?: string) => {
+          if (topic !== 'transcript') return;
+          try {
+            const msg = JSON.parse(new TextDecoder().decode(payload));
+            const t = (msg.transcript || '').trim();
+            if (!t) return;
+            if (msg.is_final) {
+              setInterimTranscript('');
+              if (t !== lastFinalTranscriptRef.current) {
+                lastFinalTranscriptRef.current = t;
+                setAnswerText(prev => (prev ? `${prev.trimEnd()} ${t}` : t));
+              }
+            } else {
+              setInterimTranscript(t);
+            }
+          } catch {}
+        });
+
+        room.registerTextStreamHandler('lk.transcription', async (reader, participantInfo) => {
+          const text = (await reader.readAll()).trim();
+          if (!text) return;
+          if (!participantInfo?.identity?.startsWith('candidate-')) {
+            setAiReply(text);
+          }
+        });
+
+        await room.connect(data.url, data.token);
+        livekitRoomRef.current = room;
+        room.remoteParticipants.forEach((p) => markAgentConnected(p.identity));
+        await room.localParticipant.setMicrophoneEnabled(true, {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        });
+      } catch (err) {
+        console.warn('LiveKit connection unavailable, using local VAD/STT fallback:', err);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      setLivekitConnected(false);
+      livekitRoomRef.current = null;
+      if (room) {
+        room.disconnect().catch(() => {});
+      }
+    };
+  }, [session?.status, micActive, sessionId]);
+
+  // Sync active question index to LiveKit agent whenever the candidate switches questions
+  useEffect(() => {
+    const room = livekitRoomRef.current;
+    if (!livekitConnected || !room) return;
+    try {
+      const payload = new TextEncoder().encode(
+        JSON.stringify({ active_question_index: currentQuestionIndex })
+      );
+      room.localParticipant.publishData(payload, { reliable: true, topic: 'question_context' }).catch(() => {});
+    } catch {}
+  }, [livekitConnected, currentQuestionIndex]);
+
+  const requestAiReply = async (userMsg: string) => {
+    const q = session?.questions?.[currentQuestionIndex];
+    if (!q || !userMsg.trim()) return;
+    setIsAiReplying(true);
+    try {
+      const { data } = await api.post(`/interviews/sessions/${sessionId}/ai-reply`, {
+        question: q.question,
+        user_message: userMsg,
+        expected_keywords: q.expected_keywords || [],
+      });
+      if (data.reply) {
+        setAiReply(data.reply);
+        speakText(data.reply);
+      }
+    } catch {
+      // silent fallback
+    } finally {
+      setIsAiReplying(false);
+    }
+  };
+
+  // Milestone 3: Hands-free Zoom-like VAD (Web Audio API) fallback when LiveKit is not connected
+  useEffect(() => {
+    if (livekitConnected || session?.status !== 'in_progress' || !micActive || !mediaStream) {
+      setIsRecordingAudio(false);
+      return;
+    }
+    const audioTracks = mediaStream.getAudioTracks();
+    if (audioTracks.length === 0) return;
+
+    let stopped = false;
+    const audioCtx = new AudioContext();
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    const source = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+
+    const dataArray = new Uint8Array(analyser.frequencyBinCount);
+    let activeRecorder: MediaRecorder | null = null;
+    let speaking = false;
+    let silenceStart: number | null = null;
+
+    const startSegmentRecorder = () => {
+      const rec = new MediaRecorder(new MediaStream(audioTracks));
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      rec.onstop = async () => {
+        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+        setIsRecordingAudio(false);
+        if (stopped || blob.size < 400) return;
+
+        setIsTranscribing(true);
+        try {
+          const formData = new FormData();
+          formData.append('file', blob, 'speech.webm');
+          const { data } = await api.post('/interviews/transcribe', formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+          });
+          if (data.transcript && data.transcript.trim()) {
+            const text = data.transcript.trim();
+            setAnswerText(prev => (prev ? `${prev.trimEnd()} ${text}` : text));
+            await requestAiReply(text);
+          }
+        } catch {
+          // silent fallback
+        } finally {
+          setIsTranscribing(false);
+        }
+      };
+      rec.start();
+      activeRecorder = rec;
+      setIsRecordingAudio(true);
+    };
+
+    const vadInterval = setInterval(() => {
+      if (stopped) return;
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      if (typeof window !== 'undefined' && window.speechSynthesis?.speaking) {
+        return;
+      }
+
+      analyser.getByteFrequencyData(dataArray);
+      const speechBins = dataArray.slice(2, 48);
+      const avgVolume = speechBins.reduce((sum, v) => sum + v, 0) / speechBins.length;
+      const isSpeech = avgVolume > 5;
+
+      if (isSpeech) {
+        silenceStart = null;
+        if (!speaking) {
+          speaking = true;
+          startSegmentRecorder();
+        }
+      } else if (speaking) {
+        if (!silenceStart) {
+          silenceStart = Date.now();
+        } else if (Date.now() - silenceStart > 1400) {
+          speaking = false;
+          silenceStart = null;
+          if (activeRecorder && activeRecorder.state === 'recording') {
+            activeRecorder.stop();
+          }
+        }
+      }
+    }, 150);
+
+    return () => {
+      stopped = true;
+      clearInterval(vadInterval);
+      if (activeRecorder && activeRecorder.state === 'recording') {
+        try { activeRecorder.stop(); } catch {}
+      }
+      audioCtx.close().catch(() => {});
+      setIsRecordingAudio(false);
+    };
+  }, [livekitConnected, session?.status, micActive, mediaStream]);
+
+  // Live filler-word & WPM calculation
+  const liveWordCount = answerText.trim() ? answerText.trim().split(/\s+/).length : 0;
+  const elapsedSeconds = Math.max(1, 120 - secondsLeft);
+  const liveWpm = liveWordCount > 0 ? Math.round((liveWordCount / elapsedSeconds) * 60) : 0;
+  const fillerRegex = /\b(um|uh|er|ah|like|basically|actually|you know|i mean|sort of|kind of|literally)\b/gi;
+  const liveFillerCount = (answerText.match(fillerRegex) || []).length;
   const toggleCamera = async () => {
     if (cameraActive) {
       if (mediaStream) {
@@ -237,7 +645,10 @@ export default function InterviewRoom() {
         answer_text: answerText,
         duration_seconds: 120 - secondsLeft,
         audio_present: micActive,
-        video_present: cameraActive
+        video_present: cameraActive,
+        eye_contact_pct: eyeContactPct,
+        dominant_emotion: cameraActive ? 'confident' : 'unavailable',
+        hesitation_count: liveFillerCount
       });
 
       toast.success('Answer recorded!');
@@ -438,26 +849,40 @@ export default function InterviewRoom() {
               <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500">
                 Live Sensor Telemetry
               </h3>
-              <span className="text-xs text-emerald-600 bg-emerald-50 font-semibold px-2 py-0.5 rounded-full">
-                Active
+              <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${livekitConnected || isListening || isRecordingAudio ? 'text-emerald-700 bg-emerald-50' : 'text-gray-600 bg-gray-100'}`}>
+                {livekitConnected
+                  ? 'LiveKit Voice Active'
+                  : isRecordingAudio
+                  ? 'Listening (VAD Active)'
+                  : isListening
+                  ? 'Listening (STT Active)'
+                  : !sttSupported
+                  ? 'VAD Fallback Ready'
+                  : 'Ready'}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-100">
                 <span className="text-gray-400 block mb-1">Gaze / Eye Contact</span>
-                <span className="font-semibold text-gray-800">Tracking Active (92%)</span>
+                <span className="font-semibold text-gray-800">
+                  {cameraActive ? `Tracking Active (${eyeContactPct}%)` : 'Paused (0%)'}
+                </span>
               </div>
               <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-100">
-                <span className="text-gray-400 block mb-1">Speech Clarity</span>
-                <span className="font-semibold text-gray-800">Clear • 135 wpm</span>
+                <span className="text-gray-400 block mb-1">Speech Clarity & Pace</span>
+                <span className="font-semibold text-gray-800">
+                  {liveWpm > 0 ? `${liveWpm} wpm` : 'Ready'}
+                </span>
               </div>
               <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-100">
                 <span className="text-gray-400 block mb-1">Facial Engagement</span>
-                <span className="font-semibold text-gray-800">Confident / Attentive</span>
+                <span className="font-semibold text-gray-800">{dominantEmotion}</span>
               </div>
               <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-100">
                 <span className="text-gray-400 block mb-1">Filler Words Detected</span>
-                <span className="font-semibold text-gray-800">0 detected</span>
+                <span className={`font-semibold ${liveFillerCount > 2 ? 'text-amber-600' : 'text-gray-800'}`}>
+                  {liveFillerCount} detected
+                </span>
               </div>
             </div>
           </div>
@@ -594,6 +1019,28 @@ export default function InterviewRoom() {
                     </div>
                   )}
 
+                  {session.weaknesses && session.weaknesses.length > 0 && (
+                    <div className="text-xs space-y-1">
+                      <span className="font-bold text-amber-900">Areas for Improvement:</span>
+                      <ul className="list-disc list-inside text-amber-800 space-y-0.5">
+                        {session.weaknesses.map((w, i) => (
+                          <li key={i}>{w}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {session.improvement_suggestions && session.improvement_suggestions.length > 0 && (
+                    <div className="text-xs space-y-1">
+                      <span className="font-bold text-blue-900">Actionable Suggestions:</span>
+                      <ul className="list-disc list-inside text-blue-800 space-y-0.5">
+                        {session.improvement_suggestions.map((s, i) => (
+                          <li key={i}>{s}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   <div className="pt-2 flex flex-wrap items-center gap-3">
                     <button
                       type="button"
@@ -632,6 +1079,37 @@ export default function InterviewRoom() {
                     value={answerText}
                     onChange={e => setAnswerText(e.target.value)}
                   />
+                  {interimTranscript && (
+                    <div className="text-xs text-gray-500 italic px-2">
+                      Transcribing: {interimTranscript}...
+                    </div>
+                  )}
+
+                  {/* Hands-free Voice Status & AI Interviewer Reply */}
+                  {session.status === 'in_progress' && (
+                    <div className="flex items-center gap-2 text-xs text-gray-500 pt-1">
+                      <span className={`h-2 w-2 rounded-full ${isRecordingAudio ? 'bg-rose-500 animate-ping' : isTranscribing || isAiReplying ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'}`}></span>
+                      <span>
+                        {isRecordingAudio
+                          ? 'Listening to you speak...'
+                          : isTranscribing
+                          ? 'Transcribing your response...'
+                          : isAiReplying
+                          ? 'AI Interviewer is responding...'
+                          : 'Hands-free voice active — just speak naturally'}
+                      </span>
+                    </div>
+                  )}
+
+                  {aiReply && (
+                    <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-xs text-indigo-900 flex items-start gap-2">
+                      <Sparkles className="h-4 w-4 text-indigo-600 flex-shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold block mb-0.5">AI Interviewer:</span>
+                        <span>{aiReply}</span>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Previous Answer Notification */}
                   {isQuestionAnswered && (

@@ -178,3 +178,68 @@ def test_resume_to_question_pipeline(client, tmp_path):
     assert len(result["strengths"]) > 0
     assert len(result["weaknesses"]) > 0
     assert len(result["improvement_suggestions"]) > 0
+
+
+def test_milestone3_speech_and_vision_analysis(client):
+    """Verify Milestone 3 speech analysis, filler-word detection, vision telemetry, and feedback."""
+    from app.services.speech_analyzer import analyze_speech
+    from app.services.vision_analyzer import analyze_behavior
+
+    speech = analyze_speech(
+        "Um, basically I used Python and, like, FastAPI to build the API. It was actually very fast.",
+        duration_seconds=10,
+    )
+    assert speech["filler_words_count"] >= 3
+    assert "um" in speech["filler_words_detected"]
+    assert speech["wpm"] > 0
+    assert 0 <= speech["clarity_score"] <= 100
+
+    vision = analyze_behavior(
+        audio_present=True,
+        video_present=True,
+        eye_contact_pct=88.0,
+        dominant_emotion="confident",
+        hesitation_count=1,
+    )
+    assert vision["eye_contact_pct"] == 88.0
+    assert vision["engagement_level"] == "High / Attentive"
+    assert vision["behavioral_confidence_score"] > 70
+
+    # End-to-end API check with telemetry
+    reg_resp = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "m3_candidate@smarthire.ai",
+            "password": "Password123!",
+            "full_name": "M3 Tester",
+            "role": "candidate",
+        },
+    )
+    headers = {"Authorization": f"Bearer {reg_resp.json()['access_token']}"}
+    sess = client.post(
+        "/api/v1/interviews/sessions",
+        headers=headers,
+        json={"title": "Backend Engineer", "interview_type": "technical", "difficulty": "mid"},
+    ).json()
+    sid = sess["id"]
+    client.post(f"/api/v1/interviews/sessions/{sid}/start", headers=headers)
+
+    q_id = sess["questions"][0]["id"]
+    client.post(
+        f"/api/v1/interviews/sessions/{sid}/answer",
+        headers=headers,
+        json={
+            "question_id": q_id,
+            "answer_text": "I use async/await and connection pooling for scalable APIs.",
+            "duration_seconds": 30,
+            "audio_present": True,
+            "video_present": True,
+            "eye_contact_pct": 90.0,
+            "dominant_emotion": "confident",
+            "hesitation_count": 0,
+        },
+    )
+    comp = client.post(f"/api/v1/interviews/sessions/{sid}/complete", headers=headers).json()
+    assert comp["status"] == "completed"
+    assert "practice_recommendations" in comp["detailed_metrics"]
+    assert "learning_resources" in comp["detailed_metrics"]
