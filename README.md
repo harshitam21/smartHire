@@ -80,18 +80,6 @@ smarthire/
 
 ---
 
-## Pre-Seeded Demo Accounts
-
-Demo accounts are automatically seeded on backend startup:
-
-| Role | Email | Password | Access |
-| :--- | :--- | :--- | :--- |
-| **Candidate** | `candidate@smarthire.ai` | `Candidate@12345` | Resume Upload, Pre-Flight Check, Mock Interviews |
-| **Recruiter** | `recruiter@smarthire.ai` | `Recruiter@12345` | Candidate Analytics, Insights, Template Studio |
-| **Admin** | `admin@smarthire.ai` | `Admin@12345` | User Management, Scoring Rubric Settings, Audit Logs |
-
----
-
 ## Local Setup & Startup
 
 ### 1. Start PostgreSQL & Configure `backend/.env`
