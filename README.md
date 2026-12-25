@@ -94,7 +94,16 @@ Demo accounts are automatically seeded on backend startup:
 
 ## Local Setup & Startup
 
-### 1. Configure Environment (`backend/.env`)
+### 1. Start PostgreSQL & Configure `backend/.env`
+The backend defaults to PostgreSQL (`postgresql://smarthire_user:smarthire_password@localhost:5432/smarthire_db`):
+```bash
+# Start local PostgreSQL via Docker Compose or Podman
+docker compose up -d postgres
+# Or using rootless Podman:
+podman run -d --name smarthire-postgres --restart=always \
+  -e POSTGRES_USER=smarthire_user -e POSTGRES_PASSWORD=smarthire_password -e POSTGRES_DB=smarthire_db \
+  -p 5432:5432 -v smarthire_pgdata:/var/lib/postgresql/data docker.io/library/postgres:16-alpine
+```
 Copy `backend/.env.example` to `backend/.env` and fill in the keys you need:
 - `GEMINI_API_KEY` — Google AI Studio key for question generation, answer evaluation, and audio transcription fallback.
 - `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` — LiveKit Cloud credentials for real-time voice sessions.

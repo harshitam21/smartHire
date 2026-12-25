@@ -13,10 +13,11 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
     
-    # Database
-    # Defaults to SQLite for immediate zero-config development,
-    # but seamlessly switches to PostgreSQL when DATABASE_URL is set!
-    DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./smarthire.db")
+    # Database (PostgreSQL primary; override with DATABASE_URL in .env if needed)
+    DATABASE_URL: str = os.getenv(
+        "DATABASE_URL",
+        "postgresql://smarthire_user:smarthire_password@localhost:5432/smarthire_db",
+    )
     
     # Uploads
     UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", "uploads")
