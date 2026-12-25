@@ -48,3 +48,9 @@ class OAuth2LoginRequest(BaseModel):
     email: EmailStr
     full_name: str
     role: Optional[UserRole] = UserRole.CANDIDATE
+
+
+class GoogleAuthRequest(BaseModel):
+    credential: Optional[str] = None
+    access_token: Optional[str] = None
+    role: Optional[UserRole] = UserRole.CANDIDATE

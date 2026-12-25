@@ -1,35 +1,31 @@
-import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 
-import LoginPage from './pages/LoginPage';
-import RegisterPage from './pages/RegisterPage';
-import Layout from './components/Layout';
-import ProtectedRoute from './components/ProtectedRoute';
+import Layout from './components/layout/Layout';
+import ProtectedRoute from './components/layout/ProtectedRoute';
 
-// Candidate
-import CandidateDashboard from './pages/candidate/CandidateDashboard';
-import ResumeManager from './pages/candidate/ResumeManager';
-import InterviewList from './pages/candidate/InterviewList';
-import InterviewRoom from './pages/candidate/InterviewRoom';
+import RegisterPage from './features/auth/pages/RegisterPage';
+import LandingPage from './features/landing/pages/LandingPage';
 
-// Recruiter
-import RecruiterDashboard from './pages/recruiter/RecruiterDashboard';
-import CandidateList from './pages/recruiter/CandidateList';
-import TemplateManager from './pages/recruiter/TemplateManager';
+import CandidateDashboard from './features/candidate/dashboard/CandidateDashboard';
+import ResumeManager from './features/candidate/resume/ResumeManager';
+import InterviewList from './features/candidate/interviews/pages/InterviewList';
+import PreFlightCheck from './features/candidate/preflight/PreFlightCheck';
+import InterviewRoom from './features/candidate/interviews/pages/InterviewRoom';
 
-// Admin
-import AdminDashboard from './pages/admin/AdminDashboard';
-import UserManagement from './pages/admin/UserManagement';
-import SystemSettings from './pages/admin/SystemSettings';
+import RecruiterDashboard from './features/recruiter/pages/RecruiterDashboard';
+import CandidateList from './features/recruiter/pages/CandidateList';
+import TemplateManager from './features/recruiter/pages/TemplateManager';
+
+import AdminDashboard from './features/admin/pages/AdminDashboard';
+import UserManagement from './features/admin/pages/UserManagement';
+import SystemSettings from './features/admin/pages/SystemSettings';
 
 import { useAuthStore } from './store/authStore';
 
 function RootRedirect() {
   const { isAuthenticated, user } = useAuthStore();
-  if (!isAuthenticated || !user) {
-    return <Navigate to="/login" replace />;
-  }
+  if (!isAuthenticated || !user) return <LandingPage />;
   if (user.role === 'admin') return <Navigate to="/admin/dashboard" replace />;
   if (user.role === 'recruiter') return <Navigate to="/recruiter/dashboard" replace />;
   return <Navigate to="/candidate/dashboard" replace />;
@@ -40,19 +36,16 @@ export default function App() {
     <BrowserRouter>
       <Toaster position="top-right" />
       <Routes>
-        {/* Public Routes */}
-        <Route path="/login" element={<LoginPage />} />
+        <Route path="/home" element={<LandingPage />} />
+        <Route path="/login" element={<Navigate to="/" replace />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/" element={<RootRedirect />} />
 
-        {/* Candidate Routes */}
         <Route
           path="/candidate/dashboard"
           element={
             <ProtectedRoute allowedRoles={['candidate']}>
-              <Layout>
-                <CandidateDashboard />
-              </Layout>
+              <Layout><CandidateDashboard /></Layout>
             </ProtectedRoute>
           }
         />
@@ -60,9 +53,7 @@ export default function App() {
           path="/candidate/resume"
           element={
             <ProtectedRoute allowedRoles={['candidate']}>
-              <Layout>
-                <ResumeManager />
-              </Layout>
+              <Layout><ResumeManager /></Layout>
             </ProtectedRoute>
           }
         />
@@ -70,9 +61,15 @@ export default function App() {
           path="/candidate/interviews"
           element={
             <ProtectedRoute allowedRoles={['candidate']}>
-              <Layout>
-                <InterviewList />
-              </Layout>
+              <Layout><InterviewList /></Layout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/candidate/interviews/:sessionId/check"
+          element={
+            <ProtectedRoute allowedRoles={['candidate']}>
+              <Layout><PreFlightCheck /></Layout>
             </ProtectedRoute>
           }
         />
@@ -80,21 +77,16 @@ export default function App() {
           path="/candidate/interviews/:sessionId"
           element={
             <ProtectedRoute allowedRoles={['candidate', 'recruiter', 'admin']}>
-              <Layout>
-                <InterviewRoom />
-              </Layout>
+              <Layout><InterviewRoom /></Layout>
             </ProtectedRoute>
           }
         />
 
-        {/* Recruiter Routes */}
         <Route
           path="/recruiter/dashboard"
           element={
             <ProtectedRoute allowedRoles={['recruiter']}>
-              <Layout>
-                <RecruiterDashboard />
-              </Layout>
+              <Layout><RecruiterDashboard /></Layout>
             </ProtectedRoute>
           }
         />
@@ -102,9 +94,7 @@ export default function App() {
           path="/recruiter/candidates"
           element={
             <ProtectedRoute allowedRoles={['recruiter']}>
-              <Layout>
-                <CandidateList />
-              </Layout>
+              <Layout><CandidateList /></Layout>
             </ProtectedRoute>
           }
         />
@@ -112,21 +102,16 @@ export default function App() {
           path="/recruiter/templates"
           element={
             <ProtectedRoute allowedRoles={['recruiter']}>
-              <Layout>
-                <TemplateManager />
-              </Layout>
+              <Layout><TemplateManager /></Layout>
             </ProtectedRoute>
           }
         />
 
-        {/* Admin Routes */}
         <Route
           path="/admin/dashboard"
           element={
             <ProtectedRoute allowedRoles={['admin']}>
-              <Layout>
-                <AdminDashboard />
-              </Layout>
+              <Layout><AdminDashboard /></Layout>
             </ProtectedRoute>
           }
         />
@@ -134,9 +119,7 @@ export default function App() {
           path="/admin/users"
           element={
             <ProtectedRoute allowedRoles={['admin']}>
-              <Layout>
-                <UserManagement />
-              </Layout>
+              <Layout><UserManagement /></Layout>
             </ProtectedRoute>
           }
         />
@@ -144,14 +127,11 @@ export default function App() {
           path="/admin/settings"
           element={
             <ProtectedRoute allowedRoles={['admin']}>
-              <Layout>
-                <SystemSettings />
-              </Layout>
+              <Layout><SystemSettings /></Layout>
             </ProtectedRoute>
           }
         />
 
-        {/* Fallback */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

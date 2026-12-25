@@ -17,7 +17,7 @@ import uvicorn
 
 if __name__ == "__main__":
     print("=" * 60, flush=True)
-    print("  🚀 SmartHire AI Backend Server", flush=True)
+    print("  SmartHire AI Backend Server", flush=True)
     print("  API Base URL:     http://127.0.0.1:8000", flush=True)
     print("  Interactive Docs: http://127.0.0.1:8000/docs", flush=True)
     print("=" * 60, flush=True)

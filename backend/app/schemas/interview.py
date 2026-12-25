@@ -29,6 +29,7 @@ class InterviewSessionCreate(BaseModel):
     interview_type: InterviewType = InterviewType.TECHNICAL
     difficulty: DifficultyLevel = DifficultyLevel.MID
     resume_id: Optional[int] = None
+    candidate_id: Optional[int] = None
     scheduled_at: Optional[datetime] = None
 
 class QuestionResponseIn(BaseModel):
@@ -40,6 +41,14 @@ class QuestionResponseIn(BaseModel):
     eye_contact_pct: Optional[float] = None
     dominant_emotion: Optional[str] = None
     hesitation_count: Optional[int] = None
+    input_mode: Optional[str] = "spoken"
+    acoustic_metrics: Optional[Dict[str, Any]] = None
+    visual_metrics: Optional[Dict[str, Any]] = None
+
+
+class CompleteSessionIn(BaseModel):
+    proctoring_events: List[Dict[str, Any]] = []
+    visual_attention_summary: Dict[str, Any] = {}
 
 class InterviewSessionOut(BaseModel):
     id: int
@@ -60,6 +69,9 @@ class InterviewSessionOut(BaseModel):
     weaknesses: List[str] = []
     improvement_suggestions: List[str] = []
     detailed_metrics: Dict[str, Any] = {}
+    attempt_history: List[Dict[str, Any]] = []
+    has_recording: bool = False
+    recording_duration_seconds: Optional[int] = 0
     scheduled_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     created_at: datetime

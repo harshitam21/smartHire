@@ -1,9 +1,11 @@
 import base64
 import io
-from typing import List, Optional
+import os
+import uuid
+from typing import Any, Dict, List, Optional
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File, Form, Body
+from fastapi.responses import StreamingResponse, Response, FileResponse
 from pydantic import BaseModel
 import httpx
 from sqlalchemy.orm import Session
@@ -18,7 +20,7 @@ from app.models.resume import Resume
 from app.schemas.interview import (
     InterviewTemplateCreate, InterviewTemplateOut,
     InterviewSessionCreate, InterviewSessionOut,
-    GenerateQuestionsRequest, QuestionResponseIn
+    GenerateQuestionsRequest, QuestionResponseIn, CompleteSessionIn
 )
 from app.services.interview_generator import generate_interview_questions
 from app.services.scoring_engine import compute_session_scores
@@ -27,6 +29,43 @@ from app.services.vision_analyzer import analyze_behavior
 from app.api.deps import get_current_user, require_roles, log_activity
 
 router = APIRouter()
+
+
+def _is_meaningful_attempt(entry: Dict[str, Any]) -> bool:
+    """Return True if an attempt has recorded responses or any non-zero evaluation score."""
+    if not isinstance(entry, dict):
+        return False
+    responses = entry.get("responses") or []
+    responses_count = int(entry.get("responses_count") or len(responses) or 0)
+    has_score = any(
+        float(entry.get(k) or 0) > 0
+        for k in (
+            "overall_score",
+            "technical_score",
+            "communication_score",
+            "confidence_score",
+            "professionalism_score",
+        )
+    )
+    return responses_count > 0 or len(responses) > 0 or has_score
+
+
+def _clean_attempt_history(history: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """Drop empty 0%-only aborted attempts and renumber remaining attempts sequentially."""
+    cleaned: List[Dict[str, Any]] = []
+    for entry in history or []:
+        if _is_meaningful_attempt(entry):
+            item = dict(entry)
+            item["attempt_number"] = len(cleaned) + 1
+            cleaned.append(item)
+    return cleaned
+
+
+def _serialize_session(session: InterviewSession) -> InterviewSessionOut:
+    """Serialize InterviewSession with filtered attempt_history."""
+    out = InterviewSessionOut.model_validate(session)
+    out.attempt_history = _clean_attempt_history(out.attempt_history)
+    return out
 
 # ----------------- AI QUESTION GENERATION -----------------
 
@@ -114,6 +153,22 @@ def list_templates(
     templates = db.query(InterviewTemplate).order_by(InterviewTemplate.created_at.desc()).all()
     return [InterviewTemplateOut.model_validate(t) for t in templates]
 
+@router.delete("/templates/{template_id}")
+def delete_template(
+    template_id: int,
+    request: Request,
+    current_user: User = Depends(require_roles([UserRole.RECRUITER, UserRole.ADMIN])),
+    db: Session = Depends(get_db)
+):
+    """Delete an interview template (Recruiter or Admin)."""
+    tmpl = db.query(InterviewTemplate).filter(InterviewTemplate.id == template_id).first()
+    if not tmpl:
+        raise HTTPException(status_code=404, detail="Template not found")
+    db.delete(tmpl)
+    db.commit()
+    log_activity(db, "TEMPLATE_DELETE", user_id=current_user.id, details={"template_id": template_id}, request=request)
+    return {"message": "Template deleted successfully"}
+
 # ----------------- SESSIONS (Candidate & Recruiter) -----------------
 
 @router.post("/sessions", response_model=InterviewSessionOut, status_code=status.HTTP_201_CREATED)
@@ -124,6 +179,13 @@ def create_session(
     db: Session = Depends(get_db)
 ):
     """Create or schedule a mock interview session for the candidate with dynamic question generation."""
+    target_candidate_id = current_user.id
+    if session_in.candidate_id and current_user.role in [UserRole.RECRUITER, UserRole.ADMIN]:
+        target_candidate = db.query(User).filter(User.id == session_in.candidate_id).first()
+        if not target_candidate:
+            raise HTTPException(status_code=404, detail="Target candidate not found")
+        target_candidate_id = target_candidate.id
+
     questions = []
     # If template is selected, adopt template questions
     if session_in.template_id:
@@ -141,7 +203,7 @@ def create_session(
                 skills = resume.skills or []
                 summary = resume.summary
         else:
-            latest_resume = db.query(Resume).filter(Resume.user_id == current_user.id).order_by(Resume.uploaded_at.desc()).first()
+            latest_resume = db.query(Resume).filter(Resume.user_id == target_candidate_id).order_by(Resume.uploaded_at.desc()).first()
             if latest_resume:
                 skills = latest_resume.skills or []
                 summary = latest_resume.summary
@@ -156,7 +218,7 @@ def create_session(
         )
 
     session = InterviewSession(
-        candidate_id=current_user.id,
+        candidate_id=target_candidate_id,
         template_id=session_in.template_id,
         title=session_in.title,
         status=SessionStatus.PENDING,
@@ -175,7 +237,7 @@ def create_session(
     db.commit()
     db.refresh(session)
     log_activity(db, "SESSION_CREATE", user_id=current_user.id, details={"session_id": session.id}, request=request)
-    return InterviewSessionOut.model_validate(session)
+    return _serialize_session(session)
 
 @router.get("/sessions", response_model=List[InterviewSessionOut])
 def list_sessions(
@@ -187,7 +249,7 @@ def list_sessions(
         sessions = db.query(InterviewSession).order_by(InterviewSession.created_at.desc()).all()
     else:
         sessions = db.query(InterviewSession).filter(InterviewSession.candidate_id == current_user.id).order_by(InterviewSession.created_at.desc()).all()
-    return [InterviewSessionOut.model_validate(s) for s in sessions]
+    return [_serialize_session(s) for s in sessions]
 
 @router.get("/sessions/{session_id}", response_model=InterviewSessionOut)
 def get_session(
@@ -203,7 +265,7 @@ def get_session(
     if current_user.role not in [UserRole.RECRUITER, UserRole.ADMIN] and session.candidate_id != current_user.id:
         raise HTTPException(status_code=403, detail="Not authorized to access this session")
 
-    return InterviewSessionOut.model_validate(session)
+    return _serialize_session(session)
 
 @router.post("/sessions/{session_id}/start", response_model=InterviewSessionOut)
 def start_session(
@@ -223,7 +285,7 @@ def start_session(
     db.commit()
     db.refresh(session)
     log_activity(db, "SESSION_START", user_id=current_user.id, details={"session_id": session.id}, request=request)
-    return InterviewSessionOut.model_validate(session)
+    return _serialize_session(session)
 
 @router.post("/sessions/{session_id}/answer")
 def submit_question_answer(
@@ -244,20 +306,31 @@ def submit_question_answer(
     # Update or append response
     existing_idx = next((i for i, r in enumerate(responses) if r.get("question_id") == answer_in.question_id), None)
     duration_sec = answer_in.duration_seconds or 0
-    speech_analysis = analyze_speech(answer_in.answer_text or "", duration_sec)
+    resolved_input_mode = answer_in.input_mode or ("spoken" if answer_in.audio_present else "typed")
+    speech_analysis = analyze_speech(
+        transcript_text=answer_in.answer_text or "",
+        duration_seconds=duration_sec,
+        input_mode=resolved_input_mode,
+        audio_present=bool(answer_in.audio_present),
+        acoustic_metrics=answer_in.acoustic_metrics,
+    )
     vision_analysis = analyze_behavior(
         audio_present=bool(answer_in.audio_present),
         video_present=bool(answer_in.video_present),
         eye_contact_pct=answer_in.eye_contact_pct,
         dominant_emotion=answer_in.dominant_emotion,
         hesitation_count=answer_in.hesitation_count,
+        input_mode=speech_analysis["input_mode"],
+        visual_metrics=answer_in.visual_metrics,
+        acoustic_metrics=answer_in.acoustic_metrics,
     )
 
     response_entry = {
         "question_id": answer_in.question_id,
         "answer_text": answer_in.answer_text,
+        "input_mode": speech_analysis["input_mode"],
         "duration_seconds": duration_sec,
-        "audio_present": answer_in.audio_present,
+        "audio_present": speech_analysis["voice_available"],
         "video_present": answer_in.video_present,
         "speech_analysis": speech_analysis,
         "vision_analysis": vision_analysis,
@@ -278,6 +351,7 @@ def submit_question_answer(
 def complete_session(
     session_id: int,
     request: Request,
+    complete_in: Optional[CompleteSessionIn] = Body(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -294,7 +368,9 @@ def complete_session(
     # Compute scores using the AI scoring engine
     scores = compute_session_scores(
         questions=session.questions or [],
-        responses=session.responses or []
+        responses=session.responses or [],
+        proctoring_events=complete_in.proctoring_events if complete_in else [],
+        session_visual_summary=complete_in.visual_attention_summary if complete_in else {},
     )
 
     session.communication_score = scores["communication_score"]
@@ -315,7 +391,7 @@ def complete_session(
     db.commit()
     db.refresh(session)
     log_activity(db, "SESSION_COMPLETE", user_id=current_user.id, details={"session_id": session.id, "overall_score": session.overall_score}, request=request)
-    return InterviewSessionOut.model_validate(session)
+    return _serialize_session(session)
 
 
 @router.post("/sessions/{session_id}/reattempt", response_model=InterviewSessionOut)
@@ -325,12 +401,49 @@ def reattempt_session(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Reset a completed interview session so the candidate can reattempt it."""
+    """Archive the previous evaluated attempt into attempt_history and reset session for reattempt."""
     session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Interview session not found")
     if current_user.role not in [UserRole.RECRUITER, UserRole.ADMIN] and session.candidate_id != current_user.id:
         raise HTTPException(status_code=403, detail="Not authorized to reattempt this session")
+
+    history = _clean_attempt_history(session.attempt_history)
+    has_responses = bool(session.responses and len(session.responses) > 0)
+    has_nonzero_score = any(
+        float(val or 0) > 0
+        for val in (
+            session.overall_score,
+            session.technical_score,
+            session.communication_score,
+            session.confidence_score,
+            session.professionalism_score,
+        )
+    )
+    if (session.status == SessionStatus.COMPLETED and (has_responses or has_nonzero_score)) or has_responses:
+        history.append({
+            "attempt_number": len(history) + 1,
+            "completed_at": (
+                session.completed_at.isoformat()
+                if session.completed_at
+                else datetime.now(timezone.utc).isoformat()
+            ),
+            "overall_score": session.overall_score,
+            "communication_score": session.communication_score,
+            "confidence_score": session.confidence_score,
+            "technical_score": session.technical_score,
+            "professionalism_score": session.professionalism_score,
+            "strengths": list(session.strengths or []),
+            "weaknesses": list(session.weaknesses or []),
+            "improvement_suggestions": list(session.improvement_suggestions or []),
+            "responses_count": len(session.responses or []),
+            "responses": list(session.responses or []),
+            "detailed_metrics": dict(session.detailed_metrics or {}),
+            "video_recording_path": session.video_recording_path,
+            "recording_duration_seconds": session.recording_duration_seconds or 0,
+        })
+    session.attempt_history = history
+    flag_modified(session, "attempt_history")
 
     session.status = SessionStatus.PENDING
     session.responses = []
@@ -343,6 +456,8 @@ def reattempt_session(
     session.weaknesses = []
     session.improvement_suggestions = []
     session.detailed_metrics = {}
+    session.video_recording_path = None
+    session.recording_duration_seconds = 0
     session.completed_at = None
 
     flag_modified(session, "responses")
@@ -353,8 +468,157 @@ def reattempt_session(
 
     db.commit()
     db.refresh(session)
-    log_activity(db, "SESSION_REATTEMPT", user_id=current_user.id, details={"session_id": session.id}, request=request)
-    return InterviewSessionOut.model_validate(session)
+    log_activity(
+        db,
+        "SESSION_REATTEMPT",
+        user_id=current_user.id,
+        details={"session_id": session.id, "archived_attempts": len(history)},
+        request=request,
+    )
+    return _serialize_session(session)
+
+
+@router.get("/sessions/{session_id}/report")
+def download_session_report(
+    session_id: int,
+    format: str = "html",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Export a savable interview assessment report (HTML or JSON) including attempt history."""
+    import html as html_lib
+    import json
+
+    session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Interview session not found")
+    if current_user.role not in [UserRole.RECRUITER, UserRole.ADMIN] and session.candidate_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to export this report")
+
+    candidate = db.query(User).filter(User.id == session.candidate_id).first()
+    candidate_name = candidate.full_name if candidate else "Candidate"
+    itype = session.interview_type.value if hasattr(session.interview_type, "value") else str(session.interview_type)
+    diff = session.difficulty.value if hasattr(session.difficulty, "value") else str(session.difficulty)
+
+    cleaned_history = _clean_attempt_history(session.attempt_history)
+    report_data = {
+        "session_id": session.id,
+        "title": session.title,
+        "candidate_name": candidate_name,
+        "interview_type": itype,
+        "difficulty": diff,
+        "status": session.status.value if hasattr(session.status, "value") else str(session.status),
+        "completed_at": session.completed_at.isoformat() if session.completed_at else None,
+        "scores": {
+            "overall": session.overall_score,
+            "communication": session.communication_score,
+            "confidence": session.confidence_score,
+            "technical": session.technical_score,
+            "professionalism": session.professionalism_score,
+        },
+        "strengths": session.strengths or [],
+        "weaknesses": session.weaknesses or [],
+        "improvement_suggestions": session.improvement_suggestions or [],
+        "detailed_metrics": session.detailed_metrics or {},
+        "questions": session.questions or [],
+        "responses": session.responses or [],
+        "attempt_history": cleaned_history,
+    }
+
+    if format.lower() == "json":
+        return Response(
+            content=json.dumps(report_data, indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="smarthire-report-session-{session.id}.json"'},
+        )
+
+    esc = html_lib.escape
+    dm = session.detailed_metrics or {}
+    per_q = dm.get("per_question", [])
+    voice_sum = dm.get("voice_communication_summary") or {}
+    vis_sum = dm.get("visual_attention_summary") or {}
+    proc_events = dm.get("proctoring_timeline") or []
+
+    q_rows = "".join(
+        f"""
+        <div class="q-card">
+          <h4>Q{esc(str(m.get('question_id', '')))}: {esc(str(m.get('question_text', '')))}</h4>
+          <p class="meta">{'Status: <strong>Skipped</strong>' if m.get('skipped') or m.get('answered') is False else f"Mode: <strong>{esc(str(m.get('input_mode', 'N/A')).upper())}</strong> &middot; Score: <strong>{m.get('overall', 0)}%</strong> ({esc(str(m.get('rating', '')))}) &middot; Technical: {m.get('technical_score', 0)}% &middot; Communication: {m.get('communication_score', 0)}% &middot; Confidence: {m.get('confidence_score', 0)}%"}</p>
+          {f"<p class='meta'><strong>Evaluation:</strong> {esc(str(m.get('evaluation_summary')))}</p>" if m.get('evaluation_summary') else ""}
+        </div>
+        """
+        for m in per_q
+    )
+    voice_html = (
+        f"<p><strong>Delivery Indicator:</strong> {esc(str(voice_sum.get('delivery_indicator', 'N/A')))} &middot; <strong>Avg WPM:</strong> {voice_sum.get('avg_wpm') if voice_sum.get('avg_wpm') is not None else 'N/A'} &middot; <strong>Filler Words:</strong> {voice_sum.get('total_filler_words') if voice_sum.get('total_filler_words') is not None else 'N/A'} &middot; <strong>Volume Consistency:</strong> {str(voice_sum.get('avg_volume_consistency_pct')) + '%' if voice_sum.get('avg_volume_consistency_pct') is not None else 'N/A'}</p>"
+        if voice_sum.get("status") == "available"
+        else f"<p>{esc(str(voice_sum.get('message', 'No spoken responses detected — voice metrics unavailable.')))}</p>"
+    )
+    vis_html = (
+        f"<p><strong>Observation:</strong> {esc(str(vis_sum.get('observation', 'Insufficient visual data')))} &middot; <strong>Body Language Confidence:</strong> {esc(str(vis_sum.get('body_language_indicator', 'N/A')))} &middot; <strong>Posture Stability:</strong> {str(vis_sum.get('posture_stability_pct')) + '%' if vis_sum.get('posture_stability_pct') is not None else 'N/A'} &middot; <strong>Screen-Facing Gaze:</strong> {str(vis_sum.get('screen_facing_pct')) + '%' if vis_sum.get('screen_facing_pct') is not None else 'N/A'} &middot; <strong>Downward Gaze Events:</strong> {vis_sum.get('downward_gaze_events', 0)} &middot; <strong>Face Visible:</strong> {str(vis_sum.get('face_visible_pct')) + '%' if vis_sum.get('face_visible_pct') is not None else 'N/A'} &middot; <strong>Tab Switches:</strong> {vis_sum.get('tab_switch_count', 0)}</p>"
+        if vis_sum
+        else "<p>No visual attention summary recorded.</p>"
+    )
+    timeline_li = "".join(
+        f"<li><strong>[{esc(str(ev.get('elapsed', '00:00')))}]</strong> {esc(str(ev.get('label', ev.get('type', 'Event'))))} — {esc(str(ev.get('detail', '')))}</li>"
+        for ev in proc_events
+    )
+    history_rows = "".join(
+        f"<tr><td>Attempt #{h.get('attempt_number')}</td><td>{esc(str(h.get('completed_at', ''))[:19])}</td><td>{h.get('overall_score', 0)}%</td><td>{h.get('technical_score', 0)}%</td><td>{h.get('communication_score', 0)}%</td><td>{h.get('confidence_score', 0)}%</td></tr>"
+        for h in cleaned_history
+    )
+    strengths_li = "".join(f"<li>{esc(s)}</li>" for s in (session.strengths or []))
+    weaknesses_li = "".join(f"<li>{esc(w)}</li>" for w in (session.weaknesses or []))
+    suggestions_li = "".join(f"<li>{esc(s)}</li>" for s in (session.improvement_suggestions or []))
+
+    html_doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>SmartHire AI Report - {esc(session.title)}</title>
+<style>
+  body {{ font-family: system-ui, -apple-system, sans-serif; color: #111827; max-width: 900px; margin: 32px auto; padding: 0 20px; line-height: 1.5; }}
+  .header {{ border-bottom: 2px solid #e5e7eb; padding-bottom: 16px; margin-bottom: 24px; }}
+  .scores {{ display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 24px; }}
+  .score-box {{ background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; text-align: center; }}
+  .score-val {{ font-size: 22px; font-weight: 800; color: #1d4ed8; }}
+  .section {{ margin-bottom: 24px; }}
+  .q-card {{ background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 16px; margin-bottom: 10px; }}
+  .meta {{ font-size: 13px; color: #475569; margin: 4px 0 0; }}
+  table {{ width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }}
+  th, td {{ border: 1px solid #e5e7eb; padding: 8px 10px; text-align: left; }}
+  th {{ background: #f3f4f6; }}
+</style>
+</head>
+<body>
+  <div class="header">
+    <h1>SmartHire AI — Interview Assessment Report</h1>
+    <p><strong>Candidate:</strong> {esc(candidate_name)} &middot; <strong>Session:</strong> {esc(session.title)} &middot; <strong>Type:</strong> {esc(itype.upper())} ({esc(diff.upper())})</p>
+  </div>
+  <div class="scores">
+    <div class="score-box"><div>Overall</div><div class="score-val">{session.overall_score}%</div></div>
+    <div class="score-box"><div>Technical</div><div class="score-val">{session.technical_score}%</div></div>
+    <div class="score-box"><div>Communication</div><div class="score-val">{session.communication_score}%</div></div>
+    <div class="score-box"><div>Confidence</div><div class="score-val">{session.confidence_score}%</div></div>
+    <div class="score-box"><div>Professionalism</div><div class="score-val">{session.professionalism_score}%</div></div>
+  </div>
+  <div class="section"><h3>Key Strengths</h3><ul>{strengths_li or '<li>None recorded</li>'}</ul></div>
+  <div class="section"><h3>Areas for Improvement</h3><ul>{weaknesses_li or '<li>None recorded</li>'}</ul></div>
+  <div class="section"><h3>Actionable Suggestions</h3><ul>{suggestions_li or '<li>None recorded</li>'}</ul></div>
+  <div class="section"><h3>Voice &amp; Delivery Summary</h3>{voice_html}</div>
+  <div class="section"><h3>Visual Attention &amp; Integrity Summary</h3>{vis_html}{f'<ul>{timeline_li}</ul>' if timeline_li else ''}</div>
+  <div class="section"><h3>Question Breakdown</h3>{q_rows or '<p>No question metrics recorded.</p>'}</div>
+  <div class="section"><h3>Reattempt History</h3>
+    {f'<table><thead><tr><th>Attempt</th><th>Completed</th><th>Overall</th><th>Technical</th><th>Communication</th><th>Confidence</th></tr></thead><tbody>{history_rows}</tbody></table>' if history_rows else '<p>No prior attempts recorded.</p>'}
+  </div>
+</body>
+</html>"""
+
+    return Response(
+        content=html_doc,
+        media_type="text/html",
+        headers={"Content-Disposition": f'attachment; filename="smarthire-report-session-{session.id}.html"'},
+    )
 
 
 @router.post("/transcribe")
@@ -430,13 +694,13 @@ async def get_ai_interviewer_reply(
     )
     kw_str = ", ".join(body.expected_keywords) if body.expected_keywords else "general technical depth"
     prompt = (
-        f"You are a senior AI interviewer conducting a '{session.difficulty}' '{session.interview_type}' "
+        f"You are a senior AI evaluator reviewing a '{session.difficulty}' '{session.interview_type}' "
         f"interview for '{session.title}'.\n"
         f"Current question: {body.question}\n"
-        f"Expected concepts to probe: {kw_str}\n"
+        f"Expected concepts: {kw_str}\n"
         f"Candidate just said: {body.user_message}\n\n"
-        "Respond naturally in 1-2 short sentences: acknowledge the specific technical points they covered, "
-        "and if any key concepts are still missing or vague, ask a targeted follow-up question."
+        "Give a brief 1-2 sentence evaluation of what they just spoke: state what was accurate and note any "
+        "key concept that is missing or could be improved. Do NOT ask any follow-up or clarifying questions."
     )
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
@@ -506,4 +770,119 @@ def synthesize_google_tts(
     tts.write_to_fp(buf)
     buf.seek(0)
     return StreamingResponse(buf, media_type="audio/mpeg")
+
+
+ALLOWED_VIDEO_EXTENSIONS = {".webm", ".mp4", ".mkv", ".ogg"}
+MAX_VIDEO_UPLOAD_MB = 250
+
+
+@router.post("/sessions/{session_id}/recording")
+async def upload_session_recording(
+    session_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    duration_seconds: int = Form(0),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Upload and persist a mock interview camera + audio video recording."""
+    session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Interview session not found")
+    if current_user.role not in [UserRole.RECRUITER, UserRole.ADMIN] and session.candidate_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to upload recording for this session")
+
+    orig_name = file.filename or "recording.webm"
+    ext = os.path.splitext(orig_name)[1].lower()
+    if ext not in ALLOWED_VIDEO_EXTENSIONS:
+        content_type = (file.content_type or "").lower()
+        if "mp4" in content_type:
+            ext = ".mp4"
+        elif "webm" in content_type:
+            ext = ".webm"
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported video format '{ext}'. Allowed: {', '.join(sorted(ALLOWED_VIDEO_EXTENSIONS))}",
+            )
+
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Uploaded video file is empty")
+    if len(contents) > MAX_VIDEO_UPLOAD_MB * 1024 * 1024:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Recording exceeds maximum allowed size of {MAX_VIDEO_UPLOAD_MB}MB",
+        )
+
+    rec_dir = os.path.join(settings.UPLOAD_DIR, "recordings")
+    os.makedirs(rec_dir, exist_ok=True)
+    filename = f"session_{session_id}_{uuid.uuid4().hex}{ext}"
+    file_path = os.path.join(rec_dir, filename)
+
+    with open(file_path, "wb") as f:
+        f.write(contents)
+
+    old_path = session.video_recording_path
+    archived_paths = {h.get("video_recording_path") for h in (session.attempt_history or []) if h.get("video_recording_path")}
+    if old_path and old_path != file_path and old_path not in archived_paths and os.path.exists(old_path):
+        try:
+            os.remove(old_path)
+        except OSError:
+            pass
+
+    session.video_recording_path = file_path
+    session.recording_duration_seconds = max(0, int(duration_seconds or 0))
+    db.commit()
+    db.refresh(session)
+
+    log_activity(
+        db,
+        "SESSION_RECORDING_UPLOAD",
+        user_id=current_user.id,
+        details={
+            "session_id": session_id,
+            "file_size": len(contents),
+            "duration_seconds": session.recording_duration_seconds,
+        },
+        request=request,
+    )
+
+    return {
+        "message": "Recording uploaded successfully",
+        "has_recording": True,
+        "recording_duration_seconds": session.recording_duration_seconds,
+        "file_size": len(contents),
+    }
+
+
+@router.get("/sessions/{session_id}/recording")
+def get_session_recording(
+    session_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Stream or download the recorded camera video for an interview session."""
+    session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Interview session not found")
+    if current_user.role not in [UserRole.RECRUITER, UserRole.ADMIN] and session.candidate_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to access this recording")
+
+    if not session.video_recording_path or not os.path.exists(session.video_recording_path):
+        raise HTTPException(status_code=404, detail="No video recording found for this session")
+
+    ext = os.path.splitext(session.video_recording_path)[1].lower()
+    media_map = {
+        ".webm": "video/webm",
+        ".mp4": "video/mp4",
+        ".mkv": "video/x-matroska",
+        ".ogg": "video/ogg",
+    }
+    media_type = media_map.get(ext, "video/webm")
+    return FileResponse(
+        path=session.video_recording_path,
+        media_type=media_type,
+        filename=f"smarthire-recording-session-{session_id}{ext}",
+    )
 

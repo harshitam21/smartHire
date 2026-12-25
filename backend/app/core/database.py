@@ -28,3 +28,12 @@ def init_db():
     # Import all models to ensure they are registered with Base metadata
     import app.models  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    if settings.DATABASE_URL.startswith("sqlite"):
+        with engine.begin() as conn:
+            cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(interview_sessions)").fetchall()]
+            if cols and "attempt_history" not in cols:
+                conn.exec_driver_sql("ALTER TABLE interview_sessions ADD COLUMN attempt_history JSON DEFAULT '[]'")
+            if cols and "video_recording_path" not in cols:
+                conn.exec_driver_sql("ALTER TABLE interview_sessions ADD COLUMN video_recording_path VARCHAR(500)")
+            if cols and "recording_duration_seconds" not in cols:
+                conn.exec_driver_sql("ALTER TABLE interview_sessions ADD COLUMN recording_duration_seconds INTEGER DEFAULT 0")

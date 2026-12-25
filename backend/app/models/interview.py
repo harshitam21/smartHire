@@ -1,4 +1,5 @@
 import enum
+import os
 from datetime import datetime, timezone
 from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Enum, Float, JSON
 from sqlalchemy.orm import relationship
@@ -69,6 +70,9 @@ class InterviewSession(Base):
     weaknesses = Column(JSON, default=list)
     improvement_suggestions = Column(JSON, default=list)
     detailed_metrics = Column(JSON, default=dict)
+    attempt_history = Column(JSON, default=list)
+    video_recording_path = Column(String(500), nullable=True)
+    recording_duration_seconds = Column(Integer, default=0)
 
     scheduled_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
@@ -77,3 +81,7 @@ class InterviewSession(Base):
     # Relationships
     candidate = relationship("User", back_populates="interview_sessions")
     template = relationship("InterviewTemplate", back_populates="sessions")
+
+    @property
+    def has_recording(self) -> bool:
+        return bool(self.video_recording_path and os.path.exists(self.video_recording_path))

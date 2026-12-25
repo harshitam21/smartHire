@@ -243,3 +243,126 @@ def test_milestone3_speech_and_vision_analysis(client):
     assert comp["status"] == "completed"
     assert "practice_recommendations" in comp["detailed_metrics"]
     assert "learning_resources" in comp["detailed_metrics"]
+
+
+def test_savable_report_and_reattempt_history(client):
+    """Verify report downloads (HTML & JSON) and that reattempting archives prior attempts."""
+    reg_resp = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "history_candidate@smarthire.ai",
+            "password": "Password123!",
+            "full_name": "History Tester",
+            "role": "candidate",
+        },
+    )
+    headers = {"Authorization": f"Bearer {reg_resp.json()['access_token']}"}
+    sess = client.post(
+        "/api/v1/interviews/sessions",
+        headers=headers,
+        json={"title": "Frontend React Round", "interview_type": "technical", "difficulty": "mid"},
+    ).json()
+    sid = sess["id"]
+
+    client.post(f"/api/v1/interviews/sessions/{sid}/start", headers=headers)
+    q_id = sess["questions"][0]["id"]
+    client.post(
+        f"/api/v1/interviews/sessions/{sid}/answer",
+        headers=headers,
+        json={
+            "question_id": q_id,
+            "answer_text": "React memoization prevents unnecessary re-renders using useMemo and useCallback.",
+            "duration_seconds": 35,
+            "audio_present": True,
+            "video_present": True,
+        },
+    )
+    first_comp = client.post(f"/api/v1/interviews/sessions/{sid}/complete", headers=headers).json()
+    first_score = first_comp["overall_score"]
+    assert first_score > 0
+
+    # Download HTML and JSON reports
+    html_rep = client.get(f"/api/v1/interviews/sessions/{sid}/report?format=html", headers=headers)
+    assert html_rep.status_code == 200
+    assert "SmartHire AI" in html_rep.text
+    assert "Frontend React Round" in html_rep.text
+
+    json_rep = client.get(f"/api/v1/interviews/sessions/{sid}/report?format=json", headers=headers)
+    assert json_rep.status_code == 200
+    assert json_rep.json()["scores"]["overall"] == first_score
+
+    # Reattempt should archive attempt #1 into attempt_history
+    reattempt_resp = client.post(f"/api/v1/interviews/sessions/{sid}/reattempt", headers=headers)
+    assert reattempt_resp.status_code == 200
+    reset_data = reattempt_resp.json()
+    assert reset_data["status"] == "pending"
+    assert reset_data["overall_score"] == 0.0
+    assert len(reset_data["attempt_history"]) == 1
+    assert reset_data["attempt_history"][0]["attempt_number"] == 1
+    assert reset_data["attempt_history"][0]["overall_score"] == first_score
+
+
+def test_recruiter_portal_workflows(client):
+    """Verify recruiter assigning sessions to candidates, viewing reports, and managing templates."""
+    # Register candidate & recruiter
+    cand_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "rec_cand@smarthire.ai",
+            "password": "Password123!",
+            "full_name": "Target Candidate",
+            "role": "candidate",
+        },
+    ).json()
+    cand_id = cand_reg["user"]["id"]
+
+    rec_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "recruiter_tester@smarthire.ai",
+            "password": "Password123!",
+            "full_name": "Recruiter Tester",
+            "role": "recruiter",
+        },
+    ).json()
+    rec_headers = {"Authorization": f"Bearer {rec_reg['access_token']}"}
+
+    # Create and delete template
+    tmpl_resp = client.post(
+        "/api/v1/interviews/templates",
+        headers=rec_headers,
+        json={
+            "title": "Comprehensive Full Stack",
+            "interview_type": "comprehensive",
+            "difficulty": "senior",
+            "domain": "Full Stack",
+            "duration_minutes": 45,
+        },
+    )
+    assert tmpl_resp.status_code == 201
+    tmpl_id = tmpl_resp.json()["id"]
+
+    # Assign interview session to candidate
+    assign_resp = client.post(
+        "/api/v1/interviews/sessions",
+        headers=rec_headers,
+        json={
+            "title": "Assigned Senior React Round",
+            "candidate_id": cand_id,
+            "template_id": tmpl_id,
+            "interview_type": "comprehensive",
+            "difficulty": "senior",
+        },
+    )
+    assert assign_resp.status_code == 201
+    assigned = assign_resp.json()
+    assert assigned["candidate_id"] == cand_id
+
+    # Recruiter can access candidate's report
+    rep_resp = client.get(f"/api/v1/interviews/sessions/{assigned['id']}/report?format=json", headers=rec_headers)
+    assert rep_resp.status_code == 200
+    assert rep_resp.json()["candidate_name"] == "Target Candidate"
+
+    # Recruiter can delete template
+    del_resp = client.delete(f"/api/v1/interviews/templates/{tmpl_id}", headers=rec_headers)
+    assert del_resp.status_code == 200

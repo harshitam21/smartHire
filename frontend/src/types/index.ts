@@ -75,6 +75,21 @@ export interface QuestionResponse {
   submitted_at?: string;
 }
 
+export interface AttemptRecord {
+  attempt_number: number;
+  completed_at: string;
+  overall_score: number;
+  communication_score: number;
+  confidence_score: number;
+  technical_score: number;
+  professionalism_score: number;
+  strengths: string[];
+  weaknesses: string[];
+  improvement_suggestions: string[];
+  responses_count: number;
+  recording_duration_seconds?: number;
+}
+
 export interface InterviewSession {
   id: number;
   candidate_id: number;
@@ -93,6 +108,10 @@ export interface InterviewSession {
   strengths: string[];
   weaknesses: string[];
   improvement_suggestions: string[];
+  detailed_metrics?: Record<string, any>;
+  attempt_history?: AttemptRecord[];
+  has_recording?: boolean;
+  recording_duration_seconds?: number;
   scheduled_at?: string;
   completed_at?: string;
   created_at: string;

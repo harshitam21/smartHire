@@ -9,8 +9,11 @@ import json
 import logging
 import os
 import re
+import numpy as np
 from dotenv import load_dotenv
-from livekit.agents import Agent, AgentServer, AgentSession, JobContext, cli
+from livekit import rtc
+from livekit.agents import Agent, AgentServer, AgentSession, JobContext, RoomInputOptions, StopResponse, cli, llm as lk_llm, stt as lk_stt
+from livekit.agents.inference import STT
 from livekit.plugins import openai, silero
 
 load_dotenv()
@@ -78,17 +81,230 @@ def _build_instructions(ctx_data: dict, active_idx: int = 0) -> str:
         f"Interview Questions:\n{questions_block}\n\n"
         "Guidelines:\n"
         "1. Always stay anchored to the CURRENTLY ACTIVE question on screen and the candidate's spoken answer.\n"
-        "2. Evaluate their answer for technical correctness and depth. If their explanation is vague or misses key concepts, "
-        "ask a concise, targeted follow-up probe (1-2 sentences) rather than giving away the answer.\n"
-        "3. If they answer thoroughly or greet you, acknowledge the specific technical points they raised and either ask a deeper "
-        "follow-up or encourage them to submit and advance to the next question.\n"
-        "4. Keep responses crisp, natural, and spoken-friendly (2-3 sentences max, no markdown)."
+        "2. Briefly evaluate what the candidate just spoke against the question and expected concepts: highlight what they got right, "
+        "and mention any key concept or nuance they missed or could tighten up.\n"
+        "3. NEVER ask follow-up questions, probing questions, or new interview questions. Only evaluate what they spoke "
+        "using clear declarative statements.\n"
+        "4. After giving brief evaluation feedback, let them know they can either elaborate further or submit and move to the next question.\n"
+        "5. Keep responses crisp, natural, and spoken-friendly (2-3 sentences max, no markdown, no question marks)."
     )
+
+
+class AdaptiveNoiseSuppressor(rtc.FrameProcessor[rtc.AudioFrame]):
+    """
+    Real-time DSP audio frame noise suppressor for candidate microphone input:
+    1. First-order high-pass filter (~90 Hz) strips fan/AC/traffic rumble.
+    2. Adaptive noise-floor tracker + soft-knee gate attenuates steady background noise.
+    """
+
+    def __init__(self) -> None:
+        self._enabled = True
+        self._noise_floor = 0.008
+        self._gain = 1.0
+        self._prev_x: np.ndarray | None = None
+        self._prev_y: np.ndarray | None = None
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    @enabled.setter
+    def enabled(self, value: bool) -> None:
+        self._enabled = bool(value)
+
+    def _process(self, frame: rtc.AudioFrame) -> rtc.AudioFrame:
+        if not self._enabled or not frame.data:
+            return frame
+
+        pcm = np.frombuffer(frame.data, dtype=np.int16)
+        if pcm.size == 0:
+            return frame
+
+        ch = max(1, frame.num_channels)
+        samples = pcm.reshape(-1, ch).astype(np.float32) / 32768.0
+
+        # 1. High-pass filter (~90 Hz @ 24kHz -> alpha ≈ 0.977)
+        alpha = float(np.exp(-2.0 * np.pi * 90.0 / max(8000, frame.sample_rate)))
+        if self._prev_x is None or self._prev_x.shape[0] != ch:
+            self._prev_x = np.zeros(ch, dtype=np.float32)
+            self._prev_y = np.zeros(ch, dtype=np.float32)
+
+        filtered = np.empty_like(samples)
+        px = self._prev_x
+        py = self._prev_y
+        for c in range(ch):
+            x_c = samples[:, c]
+            # Vectorized difference + recursive leaky integration
+            diff = np.empty_like(x_c)
+            diff[0] = x_c[0] - px[c]
+            diff[1:] = x_c[1:] - x_c[:-1]
+            y_val = py[c]
+            out_c = np.empty_like(x_c)
+            for i in range(x_c.shape[0]):
+                y_val = alpha * (y_val + diff[i])
+                out_c[i] = y_val
+            filtered[:, c] = out_c
+            px[c] = x_c[-1]
+            py[c] = y_val
+
+        # 2. Adaptive background noise floor + soft-knee gate
+        rms = float(np.sqrt(np.mean(filtered * filtered)))
+        if rms < self._noise_floor * 1.4:
+            self._noise_floor = 0.94 * self._noise_floor + 0.06 * rms
+        else:
+            self._noise_floor = 0.995 * self._noise_floor + 0.005 * rms
+        self._noise_floor = max(0.002, min(0.05, self._noise_floor))
+
+        target_gain = 1.0 if rms >= self._noise_floor * 2.1 else 0.12
+        self._gain = 0.7 * self._gain + 0.3 * target_gain
+
+        cleaned = np.clip(filtered * self._gain * 32768.0, -32768.0, 32767.0).astype(np.int16)
+        return rtc.AudioFrame(
+            data=cleaned.tobytes(),
+            sample_rate=frame.sample_rate,
+            num_channels=frame.num_channels,
+            samples_per_channel=frame.samples_per_channel,
+        )
+
+    def _close(self) -> None:
+        self._prev_x = None
+        self._prev_y = None
+
+
+_NOISE_HALLUCINATIONS = {
+    "you",
+    "thank you",
+    "thanks for watching",
+    "thank you for watching",
+    "subtitles by",
+    "bye",
+    "bye-bye",
+    "terms",
+}
+
+_TECH_CORRECTIONS = [
+    (re.compile(r"\b(?:teree|teeree|ree|pre)\s+render(s|ing)?\b", re.IGNORECASE), r"re-render\1"),
+    (re.compile(r"\bre\s+render(s|ing)?\b", re.IGNORECASE), r"re-render\1"),
+    (re.compile(r"\buse\s+state\b", re.IGNORECASE), "useState"),
+    (re.compile(r"\buse\s+effect\b", re.IGNORECASE), "useEffect"),
+    (re.compile(r"\buse\s+memo\b", re.IGNORECASE), "useMemo"),
+    (re.compile(r"\buse\s+callback\b", re.IGNORECASE), "useCallback"),
+    (re.compile(r"\buse\s+context\b", re.IGNORECASE), "useContext"),
+    (re.compile(r"\buse\s+reducer\b", re.IGNORECASE), "useReducer"),
+    (re.compile(r"\basync\s+await\b", re.IGNORECASE), "async/await"),
+    (re.compile(r"\bvirtual\s+dom\b", re.IGNORECASE), "Virtual DOM"),
+    (re.compile(r"\bprop\s+drilling\b", re.IGNORECASE), "prop drilling"),
+    (re.compile(r"\bmemo\s+ization\b", re.IGNORECASE), "memoization"),
+    (re.compile(r"\bgraph\s*ql\b", re.IGNORECASE), "GraphQL"),
+    (re.compile(r"\bfast\s+api\b", re.IGNORECASE), "FastAPI"),
+    (re.compile(r"\btype\s+script\b", re.IGNORECASE), "TypeScript"),
+    (re.compile(r"\bjava\s+script\b", re.IGNORECASE), "JavaScript"),
+]
+
+
+def _normalize_transcript_text(text: str) -> str:
+    """Clean Whisper prompt-leak artifacts, noise hallucinations, and common technical term splits."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+    # Remove Whisper decoder leaks if quiet leading audio picked up prompt lead-ins
+    cleaned = re.sub(r"^(?:terms[\s:.,-]+)+", "", cleaned, flags=re.IGNORECASE).strip()
+    low = cleaned.lower().strip(".,!? '\"[]")
+    if not low or low in _NOISE_HALLUCINATIONS:
+        return ""
+    for pattern, repl in _TECH_CORRECTIONS:
+        cleaned = pattern.sub(repl, cleaned)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
+def _extract_message_text(item: object) -> str:
+    """Safely extract clean plain text from a LiveKit ChatMessage (handling str properties and content lists)."""
+    if item is None:
+        return ""
+    tc = getattr(item, "text_content", None)
+    text = ""
+    if callable(tc):
+        raw = tc()
+        if isinstance(raw, str):
+            text = raw
+    elif isinstance(tc, str):
+        text = tc
+
+    if not text:
+        content = getattr(item, "content", None)
+        if isinstance(content, list):
+            parts = []
+            for p in content:
+                if isinstance(p, str):
+                    parts.append(p)
+                else:
+                    p_txt = getattr(p, "text", None) or getattr(p, "transcript", None)
+                    if isinstance(p_txt, str):
+                        parts.append(p_txt)
+            text = " ".join(parts)
+        elif isinstance(content, str):
+            text = content
+
+    text = (text or "").strip()
+    # Guard against accidental stringified Python single-element lists like "['You']"
+    if (text.startswith("['") and text.endswith("']")) or (text.startswith('["') and text.endswith('"]')):
+        text = text[2:-2].strip()
+    return re.sub(r"\s{2,}", " ", text).strip()
+
+
+def _build_stt_prompt(ctx_data: dict, active_idx: int = 0) -> str:
+    """Build a natural domain vocabulary prompt prioritizing the currently active question (no 'Terms:' prefix)."""
+    questions = ctx_data.get("questions") or []
+    active_terms: list[str] = []
+    if 0 <= active_idx < len(questions):
+        for kw in questions[active_idx].get("expected_keywords") or []:
+            if isinstance(kw, str) and kw.strip():
+                active_terms.append(kw.strip())
+    other_terms: list[str] = []
+    for i, q in enumerate(questions):
+        if i == active_idx:
+            continue
+        for kw in q.get("expected_keywords") or []:
+            if isinstance(kw, str) and kw.strip():
+                other_terms.append(kw.strip())
+    base_terms = [
+        "React", "Redux", "Zustand", "Context API", "useState", "useEffect",
+        "useMemo", "useCallback", "useContext", "useReducer", "memoization",
+        "re-render", "re-renders", "re-rendering", "component lifecycle",
+        "TypeScript", "JavaScript", "FastAPI", "Python", "PostgreSQL", "Docker",
+        "Kubernetes", "REST API", "GraphQL", "JWT", "async/await", "code splitting", "lazy loading",
+    ]
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for term in active_terms + base_terms + other_terms:
+        low = term.lower()
+        if low not in seen:
+            seen.add(low)
+            ordered.append(term)
+    return ", ".join(ordered[:30]) + "."
 
 
 class InterviewerAgent(Agent):
     def __init__(self, instructions: str) -> None:
         super().__init__(instructions=instructions)
+
+    async def stt_node(self, audio, model_settings):
+        async for ev in Agent.default.stt_node(self, audio, model_settings):
+            alts = getattr(ev, "alternatives", None)
+            if alts:
+                cleaned = _normalize_transcript_text(alts[0].text)
+                alts[0].text = cleaned
+                if not cleaned:
+                    continue
+            yield ev
+
+    async def on_user_turn_completed(
+        self, turn_ctx: lk_llm.ChatContext, new_message: lk_llm.ChatMessage
+    ) -> None:
+        cleaned = _normalize_transcript_text(_extract_message_text(new_message))
+        low = cleaned.lower().strip(".,!? ")
+        if not cleaned or low in _NOISE_HALLUCINATIONS or len(low) < 3:
+            raise StopResponse()
 
 
 @server.rtc_session()
@@ -110,24 +326,46 @@ async def entrypoint(ctx: JobContext) -> None:
             api_key=os.getenv("GEMINI_API_KEY"),
         )
 
+    vad = silero.VAD.load(
+        min_speech_duration=0.25,
+        min_silence_duration=0.65,
+        activation_threshold=0.58,
+    )
+
+    # Use Groq Whisper Large v3 Turbo (paired with Silero VAD via StreamAdapter) locked to English + domain prompt
+    stt_prompt = _build_stt_prompt(session_ctx, active_idx=0)
+    groq_whisper = None
+    if groq_key:
+        groq_whisper = openai.STT(
+            model="whisper-large-v3-turbo",
+            language="en",
+            detect_language=False,
+            prompt=stt_prompt,
+            temperature=0.0,
+            base_url="https://api.groq.com/openai/v1",
+            api_key=groq_key,
+        )
+        stt_engine = lk_stt.StreamAdapter(stt=groq_whisper, vad=vad)
+    else:
+        stt_engine = STT(
+            model="cartesia/ink-whisper",
+            language="en",
+        )
+
     session = AgentSession(
-        vad=silero.VAD.load(
-            min_speech_duration=0.1,
-            min_silence_duration=0.45,
-            activation_threshold=0.55,
-        ),
-        min_endpointing_delay=0.5,
-        max_endpointing_delay=2.0,
+        vad=vad,
+        min_endpointing_delay=0.6,
+        max_endpointing_delay=2.5,
         min_interruption_duration=0.5,
         preemptive_generation=True,
-        stt="deepgram/nova-3:en",
+        stt=stt_engine,
         llm=llm,
-        tts="cartesia/sonic-2",
+        tts="deepgram/aura-2",
     )
 
     @session.on("user_input_transcribed")
     def on_user_input_transcribed(ev):
-        text = (getattr(ev, "transcript", "") or "").strip()
+        text = _normalize_transcript_text(getattr(ev, "transcript", "") or "")
         if not text:
             return
         payload = json.dumps({
@@ -135,6 +373,18 @@ async def entrypoint(ctx: JobContext) -> None:
             "is_final": bool(getattr(ev, "is_final", True)),
         }).encode("utf-8")
         asyncio.create_task(ctx.room.local_participant.publish_data(payload, topic="transcript"))
+
+    @session.on("conversation_item_added")
+    def on_conversation_item_added(ev):
+        item = getattr(ev, "item", None)
+        if not item or getattr(item, "role", None) != "assistant":
+            return
+        reply = _extract_message_text(item)
+        low = reply.lower().strip(".,!? ")
+        if not reply or low in _NOISE_HALLUCINATIONS:
+            return
+        payload = json.dumps({"reply": reply}).encode("utf-8")
+        asyncio.create_task(ctx.room.local_participant.publish_data(payload, topic="ai_reply"))
 
     @ctx.room.on("data_received")
     def on_data_received(data_packet):
@@ -144,22 +394,28 @@ async def entrypoint(ctx: JobContext) -> None:
             msg = json.loads(data_packet.data.decode("utf-8"))
             idx = int(msg.get("active_question_index", 0))
             asyncio.create_task(agent.update_instructions(_build_instructions(session_ctx, active_idx=idx)))
+            if groq_whisper is not None and hasattr(groq_whisper, "update_options"):
+                groq_whisper.update_options(prompt=_build_stt_prompt(session_ctx, active_idx=idx))
         except Exception as exc:
             logger.warning("Failed to update question context: %s", exc)
 
     await session.start(
         agent=agent,
         room=ctx.room,
+        room_input_options=RoomInputOptions(
+            noise_cancellation=AdaptiveNoiseSuppressor(),
+        ),
     )
 
-    first_q = (session_ctx["questions"][0].get("question") if session_ctx["questions"] else None)
-    greeting = f"Welcome {session_ctx['candidate_name']} to your {session_ctx['title']} mock interview! "
-    if first_q:
-        greeting += f"Let's begin with Question 1: {first_q}"
-    else:
-        greeting += "Whenever you're ready, please share your answer to the first question."
-
-    await session.say(greeting, allow_interruptions=True)
+    await session.generate_reply(
+        instructions=(
+            f"Warmly welcome {session_ctx['candidate_name']} to their {session_ctx['title']} mock interview "
+            "in 1-2 brief conversational sentences and let them know they can begin sharing their thoughts "
+            "whenever they are ready. Do NOT read or narrate the interview question text aloud, as it is already "
+            "visible on their screen."
+        ),
+        allow_interruptions=True,
+    )
 
 
 if __name__ == "__main__":
