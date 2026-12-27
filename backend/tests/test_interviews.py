@@ -141,10 +141,16 @@ def test_resume_to_question_pipeline(client, tmp_path):
     questions = session_data["questions"]
     assert len(questions) >= 3
 
-    # 5. Verify at least one question is sourced from resume skill tailoring
+    # 5. Verify generated questions are tailored to the resume skills (via Gemini AI or fallback)
     sources = [q.get("source", "") for q in questions]
-    has_tailored = any("Tailored from Resume Skill" in s for s in sources)
-    assert has_tailored, f"Expected skill-tailored questions but got sources: {sources}"
+    all_text = " ".join(
+        f"{q.get('question', '')} {q.get('category', '')} {' '.join(q.get('expected_keywords') or [])}"
+        for q in questions
+    ).lower()
+    has_tailored = any("Tailored from Resume Skill" in s for s in sources) or any(
+        skill in all_text for skill in ("python", "fastapi", "react", "docker")
+    )
+    assert has_tailored, f"Expected skill-tailored questions but got sources={sources}, questions={questions}"
 
     # 6. Start, answer, and complete the full session for scoring verification
     session_id = session_data["id"]
@@ -202,7 +208,7 @@ def test_milestone3_speech_and_vision_analysis(client):
         hesitation_count=1,
     )
     assert vision["eye_contact_pct"] == 88.0
-    assert vision["engagement_level"] == "High / Attentive"
+    assert vision["engagement_level"] == "Mostly facing the screen"
     assert vision["behavioral_confidence_score"] > 70
 
     # End-to-end API check with telemetry

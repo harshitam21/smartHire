@@ -1100,7 +1100,7 @@ export default function InterviewRoom() {
       if (videoRecorderRef.current?.state === 'recording') {
         try {
           videoRecorderRef.current.stop();
-        } catch {}
+        } catch { }
       }
       setIsVideoRecording(false);
       setRecordingSeconds(0);
@@ -1116,7 +1116,6 @@ export default function InterviewRoom() {
       violationCountRef.current = 0;
       setViolationCount(0);
       resetQuestionTelemetry();
-      await stopAndUploadVideoRecording();
       stopMediaDevices();
       sessionStorage.removeItem(`preflight_passed_${sessionId}`);
       toast.success('Session reset! Redirecting to pre-flight system checks...');
@@ -1128,6 +1127,61 @@ export default function InterviewRoom() {
     }
   };
 
+  const submitCurrentAnswer = async (question: InterviewQuestion) => {
+    const aStats = acousticStatsRef.current;
+    const vStats = visualStatsRef.current;
+    const speakingSec = Math.round(aStats.activeSpeechSamples * 0.15 * 10) / 10;
+    const spokenAudioDetected = speakingSec >= 0.6 || spokenCharsRef.current > 0;
+    const resolvedInputMode: 'spoken' | 'typed' | 'mixed' =
+      spokenCharsRef.current > 0 && typedCharsRef.current > 15 ? 'mixed' : spokenAudioDetected ? 'spoken' : 'typed';
+
+    let acousticMetricsPayload: Record<string, any> | null = null;
+    if (spokenAudioDetected && aStats.rmsDbValues.length > 0) {
+      const meanDb = aStats.rmsDbValues.reduce((s, v) => s + v, 0) / aStats.rmsDbValues.length;
+      const stdDb = Math.sqrt(aStats.rmsDbValues.reduce((s, v) => s + (v - meanDb) ** 2, 0) / aStats.rmsDbValues.length);
+      const consistencyPct = Math.round(Math.max(0, Math.min(100, 100 - stdDb * 2.5)) * 10) / 10;
+      let pitchVarHz: number | null = null;
+      if (aStats.pitchProxies.length >= 2) {
+        const meanP = aStats.pitchProxies.reduce((s, v) => s + v, 0) / aStats.pitchProxies.length;
+        pitchVarHz = Math.round(Math.sqrt(aStats.pitchProxies.reduce((s, v) => s + (v - meanP) ** 2, 0) / aStats.pitchProxies.length) * 10) / 10;
+      }
+      acousticMetricsPayload = {
+        speaking_duration_seconds: speakingSec,
+        spoken_word_count: spokenWordsRef.current > 0 ? spokenWordsRef.current : undefined,
+        avg_volume_db: Math.round(meanDb * 10) / 10,
+        volume_consistency_pct: consistencyPct,
+        pitch_variation_hz: pitchVarHz,
+        long_pause_count: aStats.longPauseCount,
+        silence_ratio_pct: aStats.totalSamples > 0 ? Math.round(((aStats.totalSamples - aStats.speechSamples) / aStats.totalSamples) * 1000) / 10 : null,
+      };
+    }
+
+    const visualMetricsPayload = hasLiveVideo
+      ? {
+          sample_count: vStats.qSamples,
+          face_visible_pct: vStats.qSamples > 0 ? Math.round((vStats.qFaceVisible / vStats.qSamples) * 1000) / 10 : null,
+          posture_stability_pct: vStats.qPostureSamples > 0 ? Math.round((vStats.qPostureSum / vStats.qPostureSamples) * 10) / 10 : null,
+          multiple_faces_detected: vStats.qMultipleFaces,
+          prolonged_offscreen_count: vStats.qProlongedOffscreen,
+          downward_gaze_events: vStats.qDownwardGazeEvents,
+        }
+      : null;
+
+    await api.post(`/interviews/sessions/${sessionId}/answer`, {
+      question_id: question.id,
+      answer_text: answerText,
+      duration_seconds: 120 - secondsLeft,
+      audio_present: spokenAudioDetected,
+      video_present: hasLiveVideo,
+      eye_contact_pct: hasLiveVideo ? eyeContactPct : null,
+      dominant_emotion: hasLiveVideo ? liveBodyLanguage : 'unavailable',
+      hesitation_count: spokenAudioDetected ? liveFillerCount : 0,
+      input_mode: resolvedInputMode,
+      acoustic_metrics: acousticMetricsPayload,
+      visual_metrics: visualMetricsPayload,
+    });
+  };
+
   const handleSubmitAnswer = async () => {
     if (!session?.questions?.length) return;
     const currentQuestion = session.questions[currentQuestionIndex];
@@ -1137,19 +1191,19 @@ export default function InterviewRoom() {
     }
     setIsSubmitting(true);
     try {
-      const aStats = acousticStatsRef.current;
-      const vStats = visualStatsRef.current;
-      const speakingSec = Math.round(aStats.activeSpeechSamples * 0.15 * 10) / 10;
-      const spokenAudioDetected = speakingSec >= 0.6 || spokenCharsRef.current > 0;
-      const resolvedInputMode: 'spoken' | 'typed' | 'mixed' =
-        spokenCharsRef.current > 0 && typedCharsRef.current > 15 ? 'mixed' : spokenAudioDetected ? 'spoken' : 'typed';
-      const submitCurrentAnswer = async (question: InterviewQuestion) => {
-        const aStats = acousticStatsRef.current;
-        const vStats = visualStatsRef.current;
-        const speakingSec = Math.round(aStats.activeSpeechSamples * 0.15 * 10) / 10;
-        const spokenAudioDetected = speakingSec >= 0.6 || spokenCharsRef.current > 0;
-        const resolvedInputMode: 'spoken' | 'typed' | 'mixed' =
-          spokenCharsRef.current > 0 && typedCharsRef.current > 15 ? 'mixed' : spokenAudioDetected ? 'spoken' : 'typed';
+      await submitCurrentAnswer(currentQuestion);
+      toast.success('Answer recorded!');
+      await fetchSession();
+      setAnswerText('');
+      resetQuestionTelemetry();
+      setSecondsLeft(120);
+      if (currentQuestionIndex < (session.questions?.length || 1) - 1) setCurrentQuestionIndex((prev) => prev + 1);
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Failed to submit response');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   const handleDownloadRecording = async () => {
     try {
@@ -1178,133 +1232,110 @@ export default function InterviewRoom() {
     }
   };
 
-        let acousticMetricsPayload: Record<string, any> | null = null;
-        if (spokenAudioDetected && aStats.rmsDbValues.length > 0) {
-          const meanDb = aStats.rmsDbValues.reduce((s, v) => s + v, 0) / aStats.rmsDbValues.length;
-          const stdDb = Math.sqrt(aStats.rmsDbValues.reduce((s, v) => s + (v - meanDb) ** 2, 0) / aStats.rmsDbValues.length);
-          const consistencyPct = Math.round(Math.max(0, Math.min(100, 100 - stdDb * 2.5)) * 10) / 10;
-          let pitchVarHz: number | null = null;
-          if (aStats.pitchProxies.length >= 2) {
-            const meanP = aStats.pitchProxies.reduce((s, v) => s + v, 0) / aStats.pitchProxies.length;
-            pitchVarHz = Math.round(Math.sqrt(aStats.pitchProxies.reduce((s, v) => s + (v - meanP) ** 2, 0) / aStats.pitchProxies.length) * 10) / 10;
-          }
-          acousticMetricsPayload = {
-            speaking_duration_seconds: speakingSec,
-            spoken_word_count: spokenWordsRef.current > 0 ? spokenWordsRef.current : undefined,
-            avg_volume_db: Math.round(meanDb * 10) / 10,
-            volume_consistency_pct: consistencyPct,
-            pitch_variation_hz: pitchVarHz,
-            long_pause_count: aStats.longPauseCount,
-            silence_ratio_pct: aStats.totalSamples > 0 ? Math.round(((aStats.totalSamples - aStats.speechSamples) / aStats.totalSamples) * 1000) / 10 : null,
-          };
-          let acousticMetricsPayload: Record<string, any> | null = null;
-          if (spokenAudioDetected && aStats.rmsDbValues.length > 0) {
-            const meanDb = aStats.rmsDbValues.reduce((s, v) => s + v, 0) / aStats.rmsDbValues.length;
-            const stdDb = Math.sqrt(aStats.rmsDbValues.reduce((s, v) => s + (v - meanDb) ** 2, 0) / aStats.rmsDbValues.length);
-            const consistencyPct = Math.round(Math.max(0, Math.min(100, 100 - stdDb * 2.5)) * 10) / 10;
-            let pitchVarHz: number | null = null;
-            if (aStats.pitchProxies.length >= 2) {
-              const meanP = aStats.pitchProxies.reduce((s, v) => s + v, 0) / aStats.pitchProxies.length;
-              pitchVarHz = Math.round(Math.sqrt(aStats.pitchProxies.reduce((s, v) => s + (v - meanP) ** 2, 0) / aStats.pitchProxies.length) * 10) / 10;
-            }
-            acousticMetricsPayload = {
-              speaking_duration_seconds: speakingSec,
-              spoken_word_count: spokenWordsRef.current > 0 ? spokenWordsRef.current : undefined,
-              avg_volume_db: Math.round(meanDb * 10) / 10,
-              volume_consistency_pct: consistencyPct,
-              pitch_variation_hz: pitchVarHz,
-              long_pause_count: aStats.longPauseCount,
-              silence_ratio_pct: aStats.totalSamples > 0 ? Math.round(((aStats.totalSamples - aStats.speechSamples) / aStats.totalSamples) * 1000) / 10 : null,
-            };
-          }
+  const handleResumeFromLock = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      }
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      proctoringLockedRef.current = false;
+      setProctoringLocked(false);
+      setIsTimerRunning(true);
+    } catch {
+      toast.error('Please allow fullscreen mode in your browser to resume.');
+    }
+  };
 
-          const visualMetricsPayload = hasLiveVideo
-            ? {
-              const visualMetricsPayload = hasLiveVideo
-                ? {
-                  sample_count: vStats.qSamples,
-                  face_visible_pct: vStats.qSamples > 0 ? Math.round((vStats.qFaceVisible / vStats.qSamples) * 1000) / 10 : null,
-                  posture_stability_pct: vStats.qPostureSamples > 0 ? Math.round((vStats.qPostureSum / vStats.qPostureSamples) * 10) / 10 : null,
-                  multiple_faces_detected: vStats.qMultipleFaces,
-                  prolonged_offscreen_count: vStats.qProlongedOffscreen,
-                  downward_gaze_events: vStats.qDownwardGazeEvents,
-                }
-                : null;
-      : null;
+  const handleCompleteInterview = async (forcedByProctoring = false) => {
+    const activeQuestion = session?.questions?.[currentQuestionIndex];
+    const activeQuestionAnswered = Boolean(
+      activeQuestion && (session?.responses || []).some((r) => r.question_id === activeQuestion.id)
+    );
+    const hasUnsavedDraft = Boolean(activeQuestion && answerText.trim() && !activeQuestionAnswered);
 
-          await api.post(`/interviews/sessions/${sessionId}/answer`, {
-            question_id: currentQuestion.id,
-            answer_text: answerText,
-            duration_seconds: 120 - secondsLeft,
-            audio_present: spokenAudioDetected,
-            video_present: hasLiveVideo,
-            eye_contact_pct: hasLiveVideo ? eyeContactPct : null,
-            dominant_emotion: hasLiveVideo ? liveBodyLanguage : 'unavailable',
-            hesitation_count: spokenAudioDetected ? liveFillerCount : 0,
-            input_mode: resolvedInputMode,
-            acoustic_metrics: acousticMetricsPayload,
-            visual_metrics: visualMetricsPayload,
-          });
-          await api.post(`/interviews/sessions/${sessionId}/answer`, {
-            question_id: question.id,
-            answer_text: answerText,
-            duration_seconds: 120 - secondsLeft,
-            audio_present: spokenAudioDetected,
-            video_present: hasLiveVideo,
-            eye_contact_pct: hasLiveVideo ? eyeContactPct : null,
-            dominant_emotion: hasLiveVideo ? liveBodyLanguage : 'unavailable',
-            hesitation_count: spokenAudioDetected ? liveFillerCount : 0,
-            input_mode: resolvedInputMode,
-            acoustic_metrics: acousticMetricsPayload,
-            visual_metrics: visualMetricsPayload,
-          });
-        };
+    if (!forcedByProctoring && !session?.responses?.length && !hasUnsavedDraft) {
+      toast.error('Please submit at least one answer before finishing the interview.');
+      return;
+    }
+    setIsCompleting(true);
+    try {
+      if (hasUnsavedDraft && activeQuestion) {
+        await submitCurrentAnswer(activeQuestion);
+        setAnswerText('');
+        resetQuestionTelemetry();
+      }
+
+      const vs = visualStatsRef.current;
+      const screenFacingPct = vs.sessionSamples > 0 ? Math.round((vs.sessionScreenFacing / vs.sessionSamples) * 1000) / 10 : null;
+      const faceVisiblePct = vs.sessionSamples > 0 ? Math.round((vs.sessionFaceVisible / vs.sessionSamples) * 1000) / 10 : null;
+      const postureStabilityPct =
+        vs.sessionPostureSamples > 0 ? Math.round((vs.sessionPostureSum / vs.sessionPostureSamples) * 10) / 10 : null;
+      let bodyLanguageIndicator = liveBodyLanguage;
+      const countEntries = Object.entries(vs.bodyLanguageCounts);
+      if (countEntries.length > 0) {
+        bodyLanguageIndicator = countEntries.sort((a, b) => b[1] - a[1])[0][0];
+      }
+      let observation = 'Insufficient visual data';
+      if (vs.sessionSamples >= 4 && screenFacingPct !== null && faceVisiblePct !== null) {
+        if (vs.sessionMultipleFaces > 0) observation = 'Multiple faces detected';
+        else if (faceVisiblePct < 60) observation = 'Face temporarily not visible';
+        else if (vs.sessionDownwardGazeEvents >= 2) observation = 'Repeated downward gaze (possible phone/notes check)';
+        else if (vs.sessionProlongedGaze >= 2) observation = 'Prolonged off-screen gaze';
+        else if (screenFacingPct < 60) observation = 'Frequent gaze shifts';
+        else observation = 'Poised and facing the screen';
+      }
 
       await stopAndUploadVideoRecording();
-        const handleSubmitAnswer = async () => {
-          if (!session?.questions?.length) return;
-          const currentQuestion = session.questions[currentQuestionIndex];
-          if (!answerText.trim()) {
-            toast.error('Please enter your response before proceeding.');
-            return;
-          }
-          setIsSubmitting(true);
-          try {
-            await submitCurrentAnswer(currentQuestion);
-            toast.success('Answer recorded!');
-            await fetchSession();
-            setAnswerText('');
-            resetQuestionTelemetry();
-            setSecondsLeft(120);
-            if (currentQuestionIndex < (session.questions?.length || 1) - 1) setCurrentQuestionIndex((prev) => prev + 1);
-          } catch (err: any) {
-            toast.error(err.response?.data?.detail || 'Failed to submit response');
-          } finally {
-            setIsSubmitting(false);
-          }
-        };
+      stopMediaDevices();
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
+      const { data } = await api.post(`/interviews/sessions/${sessionId}/complete`, {
+        proctoring_events: proctoringEventsRef.current,
+        visual_attention_summary: {
+          observation,
+          screen_facing_pct: screenFacingPct,
+          face_visible_pct: faceVisiblePct,
+          posture_stability_pct: postureStabilityPct,
+          body_language_indicator: bodyLanguageIndicator,
+          downward_gaze_events: vs.sessionDownwardGazeEvents,
+          face_missing_seconds: Math.round(vs.sessionFaceMissingSec * 10) / 10,
+          prolonged_gaze_deviations: vs.sessionProlongedGaze,
+          multiple_faces_events: vs.sessionMultipleFaces,
+          tab_switch_count: vs.tabSwitchCount,
+          paste_event_count: vs.pasteCount,
+          fullscreen_exit_count: vs.fullscreenExitCount,
+          tracking_confidence: vs.sessionSamples >= 20 ? 'High' : vs.sessionSamples >= 6 ? 'Moderate' : 'Insufficient data',
+        },
+      });
+      setSession(data);
+      setIsTimerRunning(false);
+      proctoringLockedRef.current = false;
+      setProctoringLocked(false);
+      toast.success(
+        forcedByProctoring
+          ? 'Interview ended due to proctoring policy violations.'
+          : 'Interview assessment completed!'
+      );
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Failed to complete interview');
+    } finally {
+      setIsCompleting(false);
+    }
+  };
 
-        const handleResumeFromLock = async () => {
-          try {
-            if (!document.fullscreenElement) {
-              await document.documentElement.requestFullscreen();
-            }
-            setIsFullscreen(Boolean(document.fullscreenElement));
-            proctoringLockedRef.current = false;
-            setProctoringLocked(false);
-            setIsTimerRunning(true);
-          } catch {
-            toast.error('Please allow fullscreen mode in your browser to resume.');
-          }
-        };
+  if (loading) return <LoadingSpinner label="Loading interview session..." minHeight="min-h-[60vh]" />;
 
-        const handleCompleteInterview = async (forcedByProctoring = false) => {
-          if (!forcedByProctoring && !session?.responses?.length) {
-            const activeQuestion = session?.questions?.[currentQuestionIndex];
-            const activeQuestionAnswered = Boolean(
-              activeQuestion && (session?.responses || []).some((r) => r.question_id === activeQuestion.id)
-            );
-            const hasUnsavedDraft = Boolean(activeQuestion && answerText.trim() && !activeQuestionAnswered);
+  if (!session) {
+    return (
+      <div className="card text-center py-16">
+        <AlertCircle className="h-16 w-16 text-rose-500 mx-auto mb-4" />
+        <h2 className="text-xl font-bold text-gray-900">Session Not Found</h2>
+        <p className="text-gray-500 mt-2">The interview session could not be located or you lack permissions.</p>
+        <Link to="/candidate/interviews" className="btn-primary inline-flex items-center gap-2 mt-6">
+          <ArrowLeft className="h-4 w-4" /> Back to Interviews
+        </Link>
+      </div>
+    );
+  }
 
   if (isReviewer) {
     return (
@@ -1318,66 +1349,82 @@ export default function InterviewRoom() {
     );
   }
 
-              stopMediaDevices();
-              if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
-              const { data } = await api.post(`/interviews/sessions/${sessionId}/complete`, {
-                proctoring_events: proctoringEventsRef.current,
-                visual_attention_summary: {
-                  observation,
-                  screen_facing_pct: screenFacingPct,
-                  face_visible_pct: faceVisiblePct,
-                  posture_stability_pct: postureStabilityPct,
-                  body_language_indicator: bodyLanguageIndicator,
-                  downward_gaze_events: vs.sessionDownwardGazeEvents,
-                  face_missing_seconds: Math.round(vs.sessionFaceMissingSec * 10) / 10,
-                  prolonged_gaze_deviations: vs.sessionProlongedGaze,
-                  multiple_faces_events: vs.sessionMultipleFaces,
-                  tab_switch_count: vs.tabSwitchCount,
-                  paste_event_count: vs.pasteCount,
-                  fullscreen_exit_count: vs.fullscreenExitCount,
-                  tracking_confidence: vs.sessionSamples >= 20 ? 'High' : vs.sessionSamples >= 6 ? 'Moderate' : 'Insufficient data',
-                },
-              });
-              setSession(data);
-              setIsTimerRunning(false);
-              proctoringLockedRef.current = false;
-              setProctoringLocked(false);
-              toast.success(
-                forcedByProctoring
-                  ? 'Interview ended due to proctoring policy violations.'
-                  : 'Interview assessment completed!'
-              );
-            } catch (err: any) {
-              toast.error(err.response?.data?.detail || 'Failed to complete interview');
-            } finally {
-              setIsCompleting(false);
-            }
-          };
+  const questions: InterviewQuestion[] = session.questions || [];
+  const responses = session.responses || [];
+  const currentQuestion = questions[currentQuestionIndex];
+  const isQuestionAnswered = responses.some((r) => r.question_id === currentQuestion?.id);
+  const answeredCount = responses.length;
+  const progressPercent = questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
 
-          if (loading) return <LoadingSpinner label="Loading interview session..." minHeight="min-h-[60vh]" />;
+  return (
+    <div className="space-y-6">
+      <ProctoringLockModal
+        open={!isReviewer && session.status === 'in_progress' && proctoringLocked}
+        violationCount={violationCount}
+        maxWarnings={maxWarnings}
+        reason={proctoringLockReason}
+        onResumeFullscreen={handleResumeFromLock}
+      />
 
-          if (!session) {
-            return (
-              <div className="card text-center py-16">
-                <AlertCircle className="h-16 w-16 text-rose-500 mx-auto mb-4" />
-                <h2 className="text-xl font-bold text-gray-900">Session Not Found</h2>
-                <p className="text-gray-500 mt-2">The interview session could not be located or you lack permissions.</p>
-                <Link to="/candidate/interviews" className="btn-primary inline-flex items-center gap-2 mt-6">
-                  <ArrowLeft className="h-4 w-4" /> Back to Interviews
+      {!isReviewer && session.status === 'in_progress' && violationCount > 0 && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl px-4 py-3 text-xs text-rose-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertCircle className="h-4 w-4 text-rose-600 flex-shrink-0" />
+            <span>
+              Proctoring Warning {violationCount} of {maxWarnings}: Do not slide workspaces, switch tabs, or exit fullscreen.
+            </span>
+          </div>
+          <span className="badge-red text-[11px] flex-shrink-0">
+            {Math.max(0, maxWarnings - violationCount)} remaining
+          </span>
+        </div>
+      )}
+
+      <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            {session.status !== 'in_progress' && (
+              <>
+                <Link to="/candidate/interviews" className="text-xs text-gray-500 hover:text-brand-600 flex items-center gap-1 font-medium">
+                  <ArrowLeft className="h-3.5 w-3.5" /> Back to Interviews
                 </Link>
-              </div>
-            );
-          }
+                <span className="text-gray-300">•</span>
+              </>
+            )}
+            <span className="badge-blue text-xs uppercase">{session.interview_type} Round</span>
+            <span className="badge-gray text-xs uppercase">{session.difficulty} Level</span>
+          </div>
+          <h1 className="text-xl font-bold text-gray-900">{session.title}</h1>
+        </div>
 
-          if (isReviewer) {
-            return (
-              <ReviewerInsightsView
-                session={session}
-                userRole={user?.role}
-                onDownloadReport={(fmt) => downloadSessionReport(session.id, fmt)}
-              />
-            );
-          }
+        <div className="flex items-center gap-3">
+          {session.status === 'pending' && (
+            <Link to={`/candidate/interviews/${sessionId}/check`} className="btn-primary flex items-center gap-2 shadow-sm">
+              <ShieldCheck className="h-4 w-4" /> Go to System Check
+            </Link>
+          )}
+          {session.status === 'in_progress' && (
+            <>
+              <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {isFullscreen ? 'Fullscreen Locked' : 'Fullscreen Required'}
+              </span>
+              <button
+                onClick={() => handleCompleteInterview(false)}
+                disabled={isCompleting}
+                className="btn-secondary text-brand-700 bg-brand-50 border-brand-200 hover:bg-brand-100 flex items-center gap-2"
+              >
+                <CheckCircle className="h-4 w-4 text-brand-600" />
+                {isCompleting ? 'Finalizing...' : 'Finish & View Rubrics'}
+              </button>
+            </>
+          )}
+          <div className="text-right pl-4 border-l border-gray-200">
+            <div className="text-xs text-gray-500 font-medium">Session Status</div>
+            <StatusBadge status={session.status} className="text-xs mt-0.5 inline-block" />
+          </div>
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <CameraTelemetryPanel
@@ -1411,75 +1458,69 @@ export default function InterviewRoom() {
           proctoringEventsCount={proctoringEvents.length}
         />
 
-          return (
-            <div className="space-y-6">
-              <ProctoringLockModal
-                open={!isReviewer && session.status === 'in_progress' && proctoringLocked}
-                violationCount={violationCount}
-                maxWarnings={maxWarnings}
-                reason={proctoringLockReason}
-                onResumeFullscreen={handleResumeFromLock}
-              />
+        <div className="lg:col-span-7 space-y-4">
+          <div className="bg-white rounded-2xl border border-gray-200 p-4 shadow-sm flex items-center justify-between gap-4">
+            <div className="flex-1">
+              <div className="flex justify-between items-center text-xs text-gray-600 mb-1.5 font-medium">
+                <span>Question {currentQuestionIndex + 1} of {questions.length}</span>
+                <span>{progressPercent}% Complete ({answeredCount}/{questions.length} submitted)</span>
+              </div>
+              <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
+                <div className="bg-brand-600 h-full rounded-full transition-all duration-300" style={{ width: `${progressPercent}%` }} />
+              </div>
+            </div>
+            <div className="flex items-center gap-1">
+              {questions.map((q, idx) => {
+                const isAns = responses.some((r) => r.question_id === q.id);
+                return (
+                  <button
+                    key={q.id}
+                    onClick={() => {
+                      setCurrentQuestionIndex(idx);
+                      setSecondsLeft(120);
+                      resetQuestionTelemetry();
+                    }}
+                    className={`h-7 w-7 rounded-lg text-xs font-semibold flex items-center justify-center transition ${
+                      currentQuestionIndex === idx
+                        ? 'bg-brand-600 text-white'
+                        : isAns
+                        ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-              {!isReviewer && session.status === 'in_progress' && violationCount > 0 && (
-                <div className="bg-rose-50 border border-rose-200 rounded-2xl px-4 py-3 text-xs text-rose-800 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 font-semibold">
-                    <AlertCircle className="h-4 w-4 text-rose-600 flex-shrink-0" />
-                    <span>
-                      Proctoring Warning {violationCount} of {maxWarnings}: Do not slide workspaces, switch tabs, or exit fullscreen.
-                    </span>
+          {currentQuestion ? (
+            <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-5">
+              <div>
+                <div className="flex items-center gap-2 mb-1.5">
+                  <span className="badge-purple text-xs font-semibold">{currentQuestion.category || 'Interview Question'}</span>
+                  {currentQuestion.source && <span className="badge-gray text-xs">{currentQuestion.source}</span>}
+                </div>
+                <h2 className="text-lg font-bold text-gray-900 leading-snug">{currentQuestion.question}</h2>
+              </div>
+
+              {currentQuestion.expected_keywords && currentQuestion.expected_keywords.length > 0 && (
+                <div className="bg-brand-50 border border-brand-100 rounded-xl p-3.5 space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-brand-900">
+                    <Sparkles className="h-3.5 w-3.5 text-brand-600" />
+                    Reference Concepts (Optional Guide)
                   </div>
-                  <span className="badge-red text-[11px] flex-shrink-0">
-                    {Math.max(0, maxWarnings - violationCount)} remaining
-                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {currentQuestion.expected_keywords.map((kw, i) => (
+                      <span key={i} className="bg-white/80 text-brand-800 text-xs px-2.5 py-0.5 rounded-md font-medium border border-brand-200">
+                        {kw}
+                      </span>
+                    ))}
+                  </div>
+                  {currentQuestion.tips && <p className="text-xs text-brand-700 italic pt-1">Tip: {currentQuestion.tips}</p>}
                 </div>
               )}
-
-              <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    {session.status !== 'in_progress' && (
-                      <>
-                        <Link to="/candidate/interviews" className="text-xs text-gray-500 hover:text-brand-600 flex items-center gap-1 font-medium">
-                          <ArrowLeft className="h-3.5 w-3.5" /> Back to Interviews
-                        </Link>
-                        <span className="text-gray-300">•</span>
-                      </>
-                    )}
-                    <span className="badge-blue text-xs uppercase">{session.interview_type} Round</span>
-                    <span className="badge-gray text-xs uppercase">{session.difficulty} Level</span>
-                  </div>
-                  <h1 className="text-xl font-bold text-gray-900">{session.title}</h1>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  {session.status === 'pending' && (
-                    <Link to={`/candidate/interviews/${sessionId}/check`} className="btn-primary flex items-center gap-2 shadow-sm">
-                      <ShieldCheck className="h-4 w-4" /> Go to System Check
-                    </Link>
-                  )}
-                  {session.status === 'in_progress' && (
-                    <>
-                      <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        {isFullscreen ? 'Fullscreen Locked' : 'Fullscreen Required'}
-                      </span>
-                      <button
-                        onClick={() => handleCompleteInterview(false)}
-                        disabled={isCompleting}
-                        className="btn-secondary text-brand-700 bg-brand-50 border-brand-200 hover:bg-brand-100 flex items-center gap-2"
-                      >
-                        <CheckCircle className="h-4 w-4 text-brand-600" />
-                        {isCompleting ? 'Finalizing...' : 'Finish & View Rubrics'}
-                      </button>
-                    </>
-                  )}
-                  <div className="text-right pl-4 border-l border-gray-200">
-                    <div className="text-xs text-gray-500 font-medium">Session Status</div>
-                    <StatusBadge status={session.status} className="text-xs mt-0.5 inline-block" />
-                  </div>
-                </div>
-              </div>
 
               {session.status === 'completed' ? (
                 <CompletedSummaryCard
@@ -1494,196 +1535,98 @@ export default function InterviewRoom() {
               ) : (
                 <QuestionAnswerPanel
                   sessionStatus={session.status}
-                  cameraActive={cameraActive}
-                  hasLiveVideo={hasLiveVideo}
-                  hasLiveAudio={hasLiveAudio}
-                  attachVideoRef={attachVideoRef}
-                  isRequestingPermission={isRequestingPermission}
-                  onRequestPermission={async () => {
-                    const s = await initMediaDevices(true);
-                    if (s) toast.success('Camera & microphone permission granted!');
-                  }}
-                  secondsLeft={secondsLeft}
-                  mediaError={mediaError}
-                  livekitConnected={livekitConnected}
+                  currentQuestion={currentQuestion}
+                  isQuestionAnswered={isQuestionAnswered}
+                  currentQuestionIndex={currentQuestionIndex}
+                  totalQuestions={questions.length}
+                  answerText={answerText}
+                  interimTranscript={interimTranscript}
+                  isSubmitting={isSubmitting}
+                  isVoicePaused={isVoicePaused}
+                  lastSpokenSegment={lastSpokenSegment}
+                  currentInputMode={currentInputMode}
                   isRecordingAudio={isRecordingAudio}
-                  eyeContactPct={eyeContactPct}
-                  liveGazeDirection={liveGazeDirection}
-                  liveBodyLanguage={liveBodyLanguage}
-                  livePostureScore={livePostureScore}
-                  liveWpm={liveWpm}
-                  liveSpeakingSeconds={liveSpeakingSeconds}
-                  liveFaceCount={liveFaceCount}
-                  dominantEmotion={dominantEmotion}
-                  liveFillerCount={liveFillerCount}
-                  proctoringEventsCount={proctoringEvents.length}
+                  isTranscribing={isTranscribing}
+                  isAiReplying={isAiReplying}
+                  audioPlaybackBlocked={audioPlaybackBlocked}
+                  aiReply={aiReply}
+                  onToggleVoicePause={() => {
+                    const next = !isVoicePausedRef.current;
+                    isVoicePausedRef.current = next;
+                    setIsVoicePaused(next);
+                    setInterimTranscript('');
+                  }}
+                  onUndoLastPhrase={() => {
+                    const seg = lastSpokenSegmentRef.current;
+                    if (!seg) return;
+                    setAnswerText((prev) => {
+                      const idx = prev.lastIndexOf(seg);
+                      if (idx === -1) return prev;
+                      return (prev.slice(0, idx) + prev.slice(idx + seg.length)).replace(/\s{2,}/g, ' ').trim();
+                    });
+                    spokenCharsRef.current = Math.max(0, spokenCharsRef.current - seg.length);
+                    spokenWordsRef.current = Math.max(0, spokenWordsRef.current - seg.split(/\s+/).filter(Boolean).length);
+                    setSpokenWordsState(spokenWordsRef.current);
+                    lastSpokenSegmentRef.current = '';
+                    setLastSpokenSegment('');
+                    updateInputModeBadge();
+                  }}
+                  onClearAnswer={() => {
+                    setAnswerText('');
+                    resetQuestionTelemetry();
+                  }}
+                  onAnswerChange={(nextVal) => {
+                    lastTypedMsRef.current = Date.now();
+                    const added = nextVal.length - answerText.length;
+                    if (!nextVal.trim()) {
+                      spokenCharsRef.current = 0;
+                      spokenWordsRef.current = 0;
+                      setSpokenWordsState(0);
+                      typedCharsRef.current = 0;
+                      lastSpokenSegmentRef.current = '';
+                      setLastSpokenSegment('');
+                      updateInputModeBadge();
+                    } else if (added > 0) {
+                      typedCharsRef.current += added;
+                      updateInputModeBadge();
+                    }
+                    setAnswerText(nextVal);
+                  }}
+                  onPasteCapture={() => {
+                    if (session.status === 'in_progress') {
+                      visualStatsRef.current.pasteCount += 1;
+                      logProctoringEvent('clipboard_paste', 'Clipboard paste detected', 'Candidate pasted text into the response editor.');
+                    }
+                  }}
+                  onEnableInterviewerAudio={async () => {
+                    if (livekitRoomRef.current) {
+                      await livekitRoomRef.current.startAudio().catch(() => { });
+                      setAudioPlaybackBlocked(!livekitRoomRef.current.canPlaybackAudio);
+                    }
+                    if (aiReply) speakText(aiReply);
+                  }}
+                  onPreviousQuestion={() => {
+                    setCurrentQuestionIndex((prev) => prev - 1);
+                    setSecondsLeft(120);
+                    resetQuestionTelemetry();
+                  }}
+                  onSubmitAnswer={handleSubmitAnswer}
+                  onSkipQuestion={() => {
+                    setCurrentQuestionIndex((prev) => prev + 1);
+                    setSecondsLeft(120);
+                    resetQuestionTelemetry();
+                  }}
                 />
-
-                <div className="lg:col-span-7 space-y-4">
-                  <div className="bg-white rounded-2xl border border-gray-200 p-4 shadow-sm flex items-center justify-between gap-4">
-                    <div className="flex-1">
-                      <div className="flex justify-between items-center text-xs text-gray-600 mb-1.5 font-medium">
-                        <span>Question {currentQuestionIndex + 1} of {questions.length}</span>
-                        <span>{progressPercent}% Complete ({answeredCount}/{questions.length} submitted)</span>
-                      </div>
-                      <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
-                        <div className="bg-brand-600 h-full rounded-full transition-all duration-300" style={{ width: `${progressPercent}%` }} />
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      {questions.map((q, idx) => {
-                        const isAns = responses.some((r) => r.question_id === q.id);
-                        return (
-                          <button
-                            key={q.id}
-                            onClick={() => {
-                              setCurrentQuestionIndex(idx);
-                              setSecondsLeft(120);
-                              resetQuestionTelemetry();
-                            }}
-                            className={`h-7 w-7 rounded-lg text-xs font-semibold flex items-center justify-center transition ${currentQuestionIndex === idx
-                              ? 'bg-brand-600 text-white'
-                              : isAns
-                                ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                              }`}
-                          >
-                            {idx + 1}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {currentQuestion ? (
-                    <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-5">
-                      <div>
-                        <div className="flex items-center gap-2 mb-1.5">
-                          <span className="badge-purple text-xs font-semibold">{currentQuestion.category || 'Interview Question'}</span>
-                          {currentQuestion.source && <span className="badge-gray text-xs">{currentQuestion.source}</span>}
-                        </div>
-                        <h2 className="text-lg font-bold text-gray-900 leading-snug">{currentQuestion.question}</h2>
-                      </div>
-
-                      {currentQuestion.expected_keywords && currentQuestion.expected_keywords.length > 0 && (
-                        <div className="bg-brand-50 border border-brand-100 rounded-xl p-3.5 space-y-1.5">
-                          <div className="flex items-center gap-1.5 text-xs font-bold text-brand-900">
-                            <Sparkles className="h-3.5 w-3.5 text-brand-600" />
-                            Reference Concepts (Optional Guide)
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {currentQuestion.expected_keywords.map((kw, i) => (
-                              <span key={i} className="bg-white/80 text-brand-800 text-xs px-2.5 py-0.5 rounded-md font-medium border border-brand-200">
-                                {kw}
-                              </span>
-                            ))}
-                          </div>
-                          {currentQuestion.tips && <p className="text-xs text-brand-700 italic pt-1">Tip: {currentQuestion.tips}</p>}
-                        </div>
-                      )}
-
-                      {session.status === 'completed' ? (
-                        <CompletedSummaryCard
-                          session={session}
-                          isReattempting={isReattempting}
-                          onDownloadReport={(fmt) => downloadSessionReport(session.id, fmt)}
-                          onReattempt={handleReattemptSession}
-                        />
-                      ) : (
-                        <QuestionAnswerPanel
-                          sessionStatus={session.status}
-                          currentQuestion={currentQuestion}
-                          isQuestionAnswered={isQuestionAnswered}
-                          currentQuestionIndex={currentQuestionIndex}
-                          totalQuestions={questions.length}
-                          answerText={answerText}
-                          interimTranscript={interimTranscript}
-                          isSubmitting={isSubmitting}
-                          isVoicePaused={isVoicePaused}
-                          lastSpokenSegment={lastSpokenSegment}
-                          currentInputMode={currentInputMode}
-                          isRecordingAudio={isRecordingAudio}
-                          isTranscribing={isTranscribing}
-                          isAiReplying={isAiReplying}
-                          audioPlaybackBlocked={audioPlaybackBlocked}
-                          aiReply={aiReply}
-                          onToggleVoicePause={() => {
-                            const next = !isVoicePausedRef.current;
-                            isVoicePausedRef.current = next;
-                            setIsVoicePaused(next);
-                            setInterimTranscript('');
-                          }}
-                          onUndoLastPhrase={() => {
-                            const seg = lastSpokenSegmentRef.current;
-                            if (!seg) return;
-                            setAnswerText((prev) => {
-                              const idx = prev.lastIndexOf(seg);
-                              if (idx === -1) return prev;
-                              return (prev.slice(0, idx) + prev.slice(idx + seg.length)).replace(/\s{2,}/g, ' ').trim();
-                            });
-                            spokenCharsRef.current = Math.max(0, spokenCharsRef.current - seg.length);
-                            spokenWordsRef.current = Math.max(0, spokenWordsRef.current - seg.split(/\s+/).filter(Boolean).length);
-                            setSpokenWordsState(spokenWordsRef.current);
-                            lastSpokenSegmentRef.current = '';
-                            setLastSpokenSegment('');
-                            updateInputModeBadge();
-                          }}
-                          onClearAnswer={() => {
-                            setAnswerText('');
-                            resetQuestionTelemetry();
-                          }}
-                          onAnswerChange={(nextVal) => {
-                            lastTypedMsRef.current = Date.now();
-                            const added = nextVal.length - answerText.length;
-                            if (!nextVal.trim()) {
-                              spokenCharsRef.current = 0;
-                              spokenWordsRef.current = 0;
-                              setSpokenWordsState(0);
-                              typedCharsRef.current = 0;
-                              lastSpokenSegmentRef.current = '';
-                              setLastSpokenSegment('');
-                              updateInputModeBadge();
-                            } else if (added > 0) {
-                              typedCharsRef.current += added;
-                              updateInputModeBadge();
-                            }
-                            setAnswerText(nextVal);
-                          }}
-                          onPasteCapture={() => {
-                            if (session.status === 'in_progress') {
-                              visualStatsRef.current.pasteCount += 1;
-                              logProctoringEvent('clipboard_paste', 'Clipboard paste detected', 'Candidate pasted text into the response editor.');
-                            }
-                          }}
-                          onEnableInterviewerAudio={async () => {
-                            if (livekitRoomRef.current) {
-                              await livekitRoomRef.current.startAudio().catch(() => { });
-                              setAudioPlaybackBlocked(!livekitRoomRef.current.canPlaybackAudio);
-                            }
-                            if (aiReply) speakText(aiReply);
-                          }}
-                          onPreviousQuestion={() => {
-                            setCurrentQuestionIndex((prev) => prev - 1);
-                            setSecondsLeft(120);
-                            resetQuestionTelemetry();
-                          }}
-                          onSubmitAnswer={handleSubmitAnswer}
-                          onSkipQuestion={() => {
-                            setCurrentQuestionIndex((prev) => prev + 1);
-                            setSecondsLeft(120);
-                            resetQuestionTelemetry();
-                          }}
-                        />
-                      )}
-                    </div>
-                  ) : (
-                    <div className="card text-center py-12">
-                      <HelpCircle className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-                      <p className="text-gray-500">No questions available for this session.</p>
-                    </div>
-                  )}
-                </div>
-              </div>
+              )}
             </div>
-          );
-        }
+          ) : (
+            <div className="card text-center py-12">
+              <HelpCircle className="h-12 w-12 text-gray-300 mx-auto mb-3" />
+              <p className="text-gray-500">No questions available for this session.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
