@@ -79,7 +79,7 @@ export default function GoogleAuthButton({ mode }: GoogleAuthButtonProps) {
         }
       } catch (err: any) {
         if (!err?.response) {
-          toast.error('Cannot reach backend API server on port 8000. Please start the backend.');
+          toast.error('Cannot reach backend API server. Please make sure the backend is running.');
           return;
         }
       }
