@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -67,16 +67,6 @@ export default function GoogleAuthButton({ mode }: GoogleAuthButtonProps) {
   const { setAuth } = useAuthStore();
   const [clientId, setClientId] = useState<string>(import.meta.env.VITE_GOOGLE_CLIENT_ID || '');
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (clientId) return;
-    api
-      .get('/auth/google/config')
-      .then((res) => {
-        if (res.data?.client_id) setClientId(res.data.client_id);
-      })
-      .catch(() => {});
-  }, [clientId]);
 
   const handleGoogleClick = async () => {
     let resolvedClientId = clientId;
