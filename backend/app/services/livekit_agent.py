@@ -23,7 +23,7 @@ server = AgentServer()
 
 
 def _load_session_context(room_name: str) -> dict:
-    """Load interview session title, difficulty, candidate name, and questions from PostgreSQL (or SQLite)."""
+    """Load interview session title, difficulty, candidate name, and questions from PostgreSQL."""
     context = {
         "title": "Technical Mock Interview",
         "interview_type": "technical",
@@ -36,46 +36,30 @@ def _load_session_context(room_name: str) -> dict:
         return context
 
     session_id = int(match.group(1))
-    db_url = os.getenv("DATABASE_URL", "").strip()
+    db_url = (
+        os.getenv("DATABASE_URL", "").strip()
+        or "postgresql://smarthire_user:smarthire_password@localhost:5432/smarthire_db"
+    )
+    dsn = db_url.replace("postgresql+psycopg://", "postgresql://").replace("postgres://", "postgresql://")
+    query = (
+        "SELECT s.title, s.interview_type::text, s.difficulty::text, s.questions, u.full_name "
+        "FROM interview_sessions s LEFT JOIN users u ON s.candidate_id = u.id "
+        "WHERE s.id = %s"
+    )
     try:
         row = None
-        if db_url.startswith("postgres"):
-            dsn = db_url.replace("postgresql+psycopg://", "postgresql://").replace("postgres://", "postgresql://")
-            try:
-                import psycopg
-                with psycopg.connect(dsn) as conn:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            "SELECT s.title, s.interview_type::text, s.difficulty::text, s.questions, u.full_name "
-                            "FROM interview_sessions s LEFT JOIN users u ON s.candidate_id = u.id "
-                            "WHERE s.id = %s",
-                            (session_id,),
-                        )
-                        row = cur.fetchone()
-            except ImportError:
-                import psycopg2
-                with psycopg2.connect(dsn) as conn:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            "SELECT s.title, s.interview_type::text, s.difficulty::text, s.questions, u.full_name "
-                            "FROM interview_sessions s LEFT JOIN users u ON s.candidate_id = u.id "
-                            "WHERE s.id = %s",
-                            (session_id,),
-                        )
-                        row = cur.fetchone()
-        else:
-            import sqlite3
-            db_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "smarthire.db")
-            conn = sqlite3.connect(db_path)
-            cur = conn.cursor()
-            cur.execute(
-                "SELECT s.title, s.interview_type, s.difficulty, s.questions, u.full_name "
-                "FROM interview_sessions s LEFT JOIN users u ON s.candidate_id = u.id "
-                "WHERE s.id = ?",
-                (session_id,),
-            )
-            row = cur.fetchone()
-            conn.close()
+        try:
+            import psycopg
+            with psycopg.connect(dsn) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(query, (session_id,))
+                    row = cur.fetchone()
+        except ImportError:
+            import psycopg2
+            with psycopg2.connect(dsn) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(query, (session_id,))
+                    row = cur.fetchone()
 
         if row:
             context["title"] = row[0] or context["title"]
@@ -90,7 +74,7 @@ def _load_session_context(room_name: str) -> dict:
             if row[4]:
                 context["candidate_name"] = row[4]
     except Exception as exc:
-        logger.warning("Could not load session %s from DB: %s", session_id, exc)
+        logger.warning("Could not load session %s from PostgreSQL: %s", session_id, exc)
 
     return context
 

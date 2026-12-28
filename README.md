@@ -35,7 +35,7 @@ SmartHire AI is a full-stack interview intelligence platform built with **FastAP
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Backend** | Python, FastAPI (`0.115.5`), SQLAlchemy (`2.0.36`), Pydantic v2, PostgreSQL (`psycopg2-binary`) / SQLite, `pypdf`, `httpx` |
+| **Backend** | Python, FastAPI (`0.115.5`), SQLAlchemy (`2.0.36`), Pydantic v2, PostgreSQL (`psycopg` / `psycopg2-binary`), `pypdf`, `httpx` |
 | **Voice Agent** | LiveKit Agents (`app.services.livekit_agent`), Silero VAD, Groq Whisper STT, Google Gemini (`gemini-2.5-flash`) |
 | **Frontend** | React 19, TypeScript, Vite (`8.x`), Tailwind CSS v4, React Router v7, Zustand, TanStack Query, Axios, Lucide React |
 | **Client Vision & Audio** | `@mediapipe/tasks-vision` (`FaceLandmarker`), `livekit-client`, Web Audio API noise suppression (`audioNoiseFilter.ts`) |

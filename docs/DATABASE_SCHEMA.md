@@ -1,6 +1,6 @@
 # SmartHire AI: Database Schema Specification
 
-This document details the complete relational database schema design implemented for SmartHire AI, supporting both **PostgreSQL** in production/Docker and **SQLite** in development.
+This document details the complete relational database schema design implemented for SmartHire AI using **PostgreSQL**.
 
 ---
 

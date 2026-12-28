@@ -57,7 +57,7 @@ flowchart TB
     subgraph ExternalAndStorage["External AI & Persistence"]
         Gemini["Google Gemini 2.5 Flash REST API"]
         GTTS["gTTS Fallback"]
-        DB["SQLAlchemy (SQLite smarthire.db / PostgreSQL)"]
+        DB["SQLAlchemy (PostgreSQL smarthire_db)"]
         Disk["Local File Storage (uploads/ & uploads/recordings/)"]
     end
 
@@ -107,7 +107,7 @@ smarthire/
 │   │   │   └── admin.py                 # Platform metrics, audit logs, system settings
 │   │   ├── core/
 │   │   │   ├── config.py                # Pydantic BaseSettings (.env loading)
-│   │   │   ├── database.py              # SQLAlchemy engine, SessionLocal, SQLite column migrations
+│   │   │   ├── database.py              # SQLAlchemy engine, SessionLocal, PostgreSQL schema setup
 │   │   │   ├── security.py              # bcrypt hashing & HS256 JWT creation/verification
 │   │   │   └── types.py                 # Custom email validation type
 │   │   ├── models/                      # ORM models: User, Resume, InterviewTemplate, InterviewSession, AuditLog, SystemSetting
@@ -119,8 +119,7 @@ smarthire/
 │   │       ├── speech_analyzer.py       # Spoken vs typed analysis, WPM, filler detection, acoustic telemetry
 │   │       ├── vision_analyzer.py       # Eye-contact, multi-face, tracking confidence, delivery confidence
 │   │       └── scoring_engine.py        # 4-pillar rubric aggregator & timeline/voice/vision summary
-│   ├── uploads/recordings/              # Persisted session camera recordings (.webm/.mp4)
-│   └── smarthire.db                     # Default local SQLite database
+│   └── uploads/recordings/              # Persisted session camera recordings (.webm/.mp4)
 ├── frontend/
 │   └── src/
 │       ├── App.tsx                      # Router & role-protected routes (/login redirects to /)
@@ -223,7 +222,7 @@ In [scoring_engine.py](file:///home/harshi/Documents/2/smarthire/backend/app/ser
 | `audit_logs` | `id`, `user_id`, `action`, `details` (JSON), `ip_address`, `created_at` | Security & activity audit trail |
 | `system_settings` | `id`, `key`, `value` (JSON), `description` | Admin-configurable rubric weights and platform settings |
 
-*(Automatic SQLite `ALTER TABLE` checks run in [database.py](file:///home/harshi/Documents/2/smarthire/backend/app/core/database.py) inside `init_db()` for `attempt_history`, `video_recording_path`, and `recording_duration_seconds`.)*
+*(Automatic PostgreSQL `ADD COLUMN IF NOT EXISTS` checks run in [database.py](file:///home/harshi/Documents/2/smarthire/backend/app/core/database.py) inside `init_db()` for `attempt_history`, `video_recording_path`, and `recording_duration_seconds`.)*
 
 ---
 
