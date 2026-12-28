@@ -14,6 +14,7 @@ declare global {
             client_id: string;
             scope: string;
             callback: (resp: { access_token?: string; error?: string }) => void;
+            error_callback?: (err: { type?: string; message?: string }) => void;
           }) => { requestAccessToken: () => void };
         };
       };
@@ -29,16 +30,30 @@ function loadGsiScript(): Promise<void> {
     }
     const existing = document.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]');
     if (existing) {
-      existing.addEventListener('load', () => resolve(), { once: true });
-      existing.addEventListener('error', () => reject(new Error('Failed to load Google Sign-In')), { once: true });
-      return;
+      if (existing.dataset.status === 'error') {
+        existing.remove();
+      } else if (existing.dataset.status === 'loaded') {
+        if (window.google?.accounts?.oauth2) resolve();
+        else reject(new Error('Google Sign-In unavailable'));
+        return;
+      } else {
+        existing.addEventListener('load', () => resolve(), { once: true });
+        existing.addEventListener('error', () => reject(new Error('Failed to load Google Sign-In')), { once: true });
+        return;
+      }
     }
     const script = document.createElement('script');
     script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
     script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Failed to load Google Sign-In'));
+    script.onload = () => {
+      script.dataset.status = 'loaded';
+      resolve();
+    };
+    script.onerror = () => {
+      script.dataset.status = 'error';
+      reject(new Error('Failed to load Google Sign-In'));
+    };
     document.head.appendChild(script);
   });
 }
@@ -72,7 +87,12 @@ export default function GoogleAuthButton({ mode }: GoogleAuthButtonProps) {
           resolvedClientId = res.data.client_id;
           setClientId(res.data.client_id);
         }
-      } catch {}
+      } catch (err: any) {
+        if (!err?.response) {
+          toast.error('Cannot reach backend API server on port 8000. Please start the backend.');
+          return;
+        }
+      }
     }
     if (!resolvedClientId) {
       toast.error('Google OAuth Client ID is not configured yet (set GOOGLE_CLIENT_ID in backend/.env or VITE_GOOGLE_CLIENT_ID).');
@@ -92,6 +112,14 @@ export default function GoogleAuthButton({ mode }: GoogleAuthButtonProps) {
       const tokenClient = oauth2.initTokenClient({
         client_id: resolvedClientId,
         scope: 'openid email profile',
+        error_callback: (err) => {
+          setLoading(false);
+          if (err?.type === 'popup_failed_to_open') {
+            toast.error('Google Sign-In popup was blocked by your browser. Please allow popups for this site.');
+          } else if (err?.type !== 'popup_closed') {
+            toast.error(err?.message || 'Google Sign-In popup could not complete.');
+          }
+        },
         callback: async (tokenResponse) => {
           if (tokenResponse.error || !tokenResponse.access_token) {
             setLoading(false);
