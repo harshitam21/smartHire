@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.database import init_db, SessionLocal
 from app.core.security import get_password_hash
+from app.core.security_middleware import AuthRateLimitMiddleware, SecurityHeadersMiddleware
 from app.models.user import User, UserRole
 from app.models.audit_log import SystemSetting
 from app.api import api_router
@@ -74,26 +75,36 @@ def seed_initial_data():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: initialize tables and seed data
+    # Startup: validate security settings, initialize tables, and seed demo data
+    settings.validate_runtime_security()
     init_db()
     seed_initial_data()
     yield
     # Shutdown logic (if any)
 
+is_prod = (settings.ENVIRONMENT or "").lower() == "production"
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     description="Backend API for SmartHire AI: AI-Powered Mock Interview and Candidate Assessment Platform",
+    docs_url=None if is_prod else "/docs",
+    redoc_url=None if is_prod else "/redoc",
     lifespan=lifespan
 )
 
-# Configure CORS
+# Security headers & auth endpoint rate limiting
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(AuthRateLimitMiddleware)
+
+# Configure CORS with explicit origins (no wildcard "*")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Allows all origins in development
+    allow_origins=settings.allowed_cors_origins,
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX or None,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
 # Include API Router
