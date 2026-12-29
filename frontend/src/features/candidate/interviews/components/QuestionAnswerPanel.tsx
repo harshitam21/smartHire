@@ -3,6 +3,8 @@ import type { InterviewQuestion } from '../../../../types';
 
 interface QuestionAnswerPanelProps {
   sessionStatus: string;
+  interviewType?: string;
+  isConversational?: boolean;
   currentQuestion: InterviewQuestion;
   isQuestionAnswered: boolean;
   currentQuestionIndex: number;
@@ -82,7 +84,11 @@ export default function QuestionAnswerPanel(props: QuestionAnswerPanelProps) {
         placeholder={
           props.sessionStatus === 'pending'
             ? 'Complete pre-flight checks to unlock audio/video recording.'
-            : 'Speak into your microphone or type your technical reasoning here...'
+            : props.isConversational
+            ? 'Speak naturally with your AI interviewer — your spoken conversation is transcribed here...'
+            : props.interviewType === 'aptitude'
+            ? 'Explain your logical steps and calculations clearly (voice dictation or typed)...'
+            : 'Speak or write your technical reasoning and architecture trade-offs here...'
         }
         className="input-field w-full font-sans text-sm focus:ring-2 focus:ring-brand-500"
         value={props.answerText}
@@ -112,7 +118,9 @@ export default function QuestionAnswerPanel(props: QuestionAnswerPanelProps) {
               ? 'Transcribing your response...'
               : props.isAiReplying
               ? 'AI Interviewer is responding...'
-              : 'Hands-free voice active — just speak naturally'}
+              : props.isConversational
+              ? 'Conversational AI interviewer active — speaks back with follow-ups'
+              : 'Question-based mode — AI evaluator listens & gives feedback (no follow-ups)'}
           </span>
         </div>
       )}

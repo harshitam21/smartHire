@@ -1,7 +1,98 @@
-import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
+import { FaceLandmarker, FilesetResolver, ObjectDetector } from '@mediapipe/tasks-vision';
 
 let landmarkerInstance: FaceLandmarker | null = null;
 let initPromise: Promise<FaceLandmarker | null> | null = null;
+let phoneDetectorInstance: ObjectDetector | null = null;
+let phoneInitPromise: Promise<ObjectDetector | null> | null = null;
+let lastFaceTimestamp = 0;
+let lastPhoneTimestamp = 0;
+
+function nextTimestamp(prev: number): number {
+  const now = performance.now();
+  return now > prev ? now : prev + 1;
+}
+
+const VISION_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm';
+const PHONE_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
+
+export interface PhoneDetectionSample {
+  phoneDetected: boolean;
+  confidence: number;
+  count: number;
+}
+
+export async function getPhoneDetector(): Promise<ObjectDetector | null> {
+  if (phoneDetectorInstance) return phoneDetectorInstance;
+  if (phoneInitPromise) return phoneInitPromise;
+
+  phoneInitPromise = (async () => {
+    try {
+      const vision = await FilesetResolver.forVisionTasks(VISION_WASM_URL);
+      try {
+        phoneDetectorInstance = await ObjectDetector.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: PHONE_MODEL_URL,
+            delegate: 'GPU',
+          },
+          runningMode: 'VIDEO',
+          scoreThreshold: 0.42,
+          maxResults: 3,
+          categoryAllowlist: ['cell phone'],
+        });
+      } catch {
+        phoneDetectorInstance = await ObjectDetector.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: PHONE_MODEL_URL,
+            delegate: 'CPU',
+          },
+          runningMode: 'VIDEO',
+          scoreThreshold: 0.42,
+          maxResults: 3,
+          categoryAllowlist: ['cell phone'],
+        });
+      }
+      return phoneDetectorInstance;
+    } catch (err) {
+      console.warn('MediaPipe ObjectDetector initialization failed:', err);
+      phoneInitPromise = null;
+      return null;
+    }
+  })();
+
+  return phoneInitPromise;
+}
+
+export function detectPhoneInFrame(
+  detector: ObjectDetector,
+  video: HTMLVideoElement
+): PhoneDetectionSample | null {
+  if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+    return null;
+  }
+
+  try {
+    lastPhoneTimestamp = nextTimestamp(lastPhoneTimestamp);
+    const result = detector.detectForVideo(video, lastPhoneTimestamp);
+    const matches = (result?.detections ?? []).filter((det) =>
+      (det.categories ?? []).some(
+        (cat) => (cat.categoryName || '').toLowerCase() === 'cell phone' && (cat.score ?? 0) >= 0.42
+      )
+    );
+    const maxScore = matches.reduce((best, det) => {
+      const score = det.categories?.[0]?.score ?? 0;
+      return score > best ? score : best;
+    }, 0);
+
+    return {
+      phoneDetected: matches.length > 0,
+      confidence: Math.round(maxScore * 100) / 100,
+      count: matches.length,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export async function getFaceLandmarker(): Promise<FaceLandmarker | null> {
   if (landmarkerInstance) return landmarkerInstance;
@@ -9,22 +100,34 @@ export async function getFaceLandmarker(): Promise<FaceLandmarker | null> {
 
   initPromise = (async () => {
     try {
-      const vision = await FilesetResolver.forVisionTasks(
-        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm'
-      );
-      landmarkerInstance = await FaceLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath:
-            'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
-          delegate: 'GPU',
-        },
-        outputFaceBlendshapes: true,
-        runningMode: 'VIDEO',
-        numFaces: 3,
-      });
+      const vision = await FilesetResolver.forVisionTasks(VISION_WASM_URL);
+      try {
+        landmarkerInstance = await FaceLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath:
+              'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+            delegate: 'GPU',
+          },
+          outputFaceBlendshapes: true,
+          runningMode: 'VIDEO',
+          numFaces: 3,
+        });
+      } catch {
+        landmarkerInstance = await FaceLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath:
+              'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+            delegate: 'CPU',
+          },
+          outputFaceBlendshapes: true,
+          runningMode: 'VIDEO',
+          numFaces: 3,
+        });
+      }
       return landmarkerInstance;
     } catch (err) {
       console.warn('MediaPipe FaceLandmarker failed to initialize:', err);
+      initPromise = null;
       return null;
     }
   })();
@@ -67,7 +170,8 @@ export function analyzeVideoFrame(
     };
   }
 
-  const result = landmarker.detectForVideo(video, performance.now());
+  lastFaceTimestamp = nextTimestamp(lastFaceTimestamp);
+  const result = landmarker.detectForVideo(video, lastFaceTimestamp);
   const faceCount = result.faceLandmarks ? result.faceLandmarks.length : 0;
   if (faceCount === 0) {
     return {
@@ -89,41 +193,65 @@ export function analyzeVideoFrame(
     scoreMap[c.categoryName] = c.score;
   }
 
-  const lookLeft = Math.max(scoreMap['eyeLookOutLeft'] || 0, scoreMap['eyeLookInRight'] || 0);
-  const lookRight = Math.max(scoreMap['eyeLookOutRight'] || 0, scoreMap['eyeLookInLeft'] || 0);
-  const lookUp = (scoreMap['eyeLookUpLeft'] || 0) + (scoreMap['eyeLookUpRight'] || 0);
-  const lookDown = (scoreMap['eyeLookDownLeft'] || 0) + (scoreMap['eyeLookDownRight'] || 0);
-  const horizontalAway = lookLeft + lookRight;
+  const lookLeft = ((scoreMap['eyeLookOutLeft'] || 0) + (scoreMap['eyeLookInRight'] || 0)) / 2;
+  const lookRight = ((scoreMap['eyeLookOutRight'] || 0) + (scoreMap['eyeLookInLeft'] || 0)) / 2;
+  const lookUp = ((scoreMap['eyeLookUpLeft'] || 0) + (scoreMap['eyeLookUpRight'] || 0)) / 2;
+  const lookDown = ((scoreMap['eyeLookDownLeft'] || 0) + (scoreMap['eyeLookDownRight'] || 0)) / 2;
+  const eyeBlink = ((scoreMap['eyeBlinkLeft'] || 0) + (scoreMap['eyeBlinkRight'] || 0)) / 2;
 
-  // 3D landmark posture & head pitch analysis
+  // 3D landmark posture, head yaw/pitch, and iris-center precision tracking
   const nose = landmarks[1];
   const forehead = landmarks[10];
   const chin = landmarks[152];
-  const leftEye = landmarks[33];
-  const rightEye = landmarks[263];
+  const leftEyeOuter = landmarks[33];
+  const leftEyeInner = landmarks[133];
+  const rightEyeInner = landmarks[362];
+  const rightEyeOuter = landmarks[263];
+  const leftIris = landmarks[468];
+  const rightIris = landmarks[473];
 
-  const eyeDx = rightEye && leftEye ? rightEye.x - leftEye.x : 1;
-  const eyeDy = rightEye && leftEye ? rightEye.y - leftEye.y : 0;
+  const eyeDx = rightEyeOuter && leftEyeOuter ? rightEyeOuter.x - leftEyeOuter.x : 1;
+  const eyeDy = rightEyeOuter && leftEyeOuter ? rightEyeOuter.y - leftEyeOuter.y : 0;
   const headTiltDeg = Math.round(Math.abs((Math.atan2(eyeDy, eyeDx) * 180) / Math.PI) * 10) / 10;
 
   const faceHeight = chin && forehead ? Math.max(0.05, Math.abs(chin.y - forehead.y)) : 0.35;
-  const eyeMidY = leftEye && rightEye ? (leftEye.y + rightEye.y) / 2 : 0.45;
+  const faceWidth = rightEyeOuter && leftEyeOuter ? Math.max(0.05, Math.abs(rightEyeOuter.x - leftEyeOuter.x)) : 0.25;
+  const eyeMidX = leftEyeOuter && rightEyeOuter ? (leftEyeOuter.x + rightEyeOuter.x) / 2 : 0.5;
+  const eyeMidY = leftEyeOuter && rightEyeOuter ? (leftEyeOuter.y + rightEyeOuter.y) / 2 : 0.45;
   const noseDropRatio = nose ? (nose.y - eyeMidY) / faceHeight : 0.22;
+  // Approximate head yaw from nose offset relative to eye midpoint (0 = facing camera)
+  const yawOffset = nose ? (nose.x - eyeMidX) / faceWidth : 0;
 
-  const headCentered = nose ? nose.x > 0.24 && nose.x < 0.76 && nose.y > 0.16 && nose.y < 0.80 : true;
-  const lookingDown = lookDown >= 0.68 || noseDropRatio > 0.32 || (nose ? nose.y >= 0.72 : false);
-  const offscreenHorizontal = horizontalAway >= 0.90 || lookUp >= 0.90;
-  const lookingAtCamera = headCentered && !offscreenHorizontal && !lookingDown;
+  // Normalized iris position inside each eye socket (0.50 = dead center)
+  let irisHorizOffset = 0;
+  if (leftIris && leftEyeOuter && leftEyeInner && rightIris && rightEyeInner && rightEyeOuter) {
+    const lSpan = Math.max(0.005, Math.abs(leftEyeInner.x - leftEyeOuter.x));
+    const rSpan = Math.max(0.005, Math.abs(rightEyeOuter.x - rightEyeInner.x));
+    const lRatio = (leftIris.x - Math.min(leftEyeOuter.x, leftEyeInner.x)) / lSpan;
+    const rRatio = (rightIris.x - Math.min(rightEyeInner.x, rightEyeOuter.x)) / rSpan;
+    irisHorizOffset = ((lRatio + rRatio) / 2) - 0.5;
+  }
+
+  const headCentered = nose ? nose.x > 0.20 && nose.x < 0.80 && nose.y > 0.14 && nose.y < 0.82 : true;
+  const isBlinking = eyeBlink > 0.65;
+  // Calibrated for typical top-of-laptop webcams: normal screen reading stays centered,
+  // while phone/desk glances (deep pitch drop or strong downward eye gaze) trigger 'down'.
+  const lookingDown = !isBlinking && (lookDown >= 0.46 || noseDropRatio > 0.35 || (nose ? nose.y >= 0.76 : false));
+  const lookingUp = !isBlinking && (lookUp >= 0.50 || noseDropRatio < 0.11);
+  const lookingLeft = !isBlinking && (lookLeft >= 0.42 || yawOffset < -0.26 || irisHorizOffset < -0.19);
+  const lookingRight = !isBlinking && (lookRight >= 0.42 || yawOffset > 0.26 || irisHorizOffset > 0.19);
+  const offscreenHorizontal = lookingLeft || lookingRight;
+  const lookingAtCamera = headCentered && !offscreenHorizontal && !lookingDown && !lookingUp;
 
   let gazeDirection: FaceAnalysisSample['gazeDirection'] = 'center';
   if (!lookingAtCamera) {
     if (lookingDown) gazeDirection = 'down';
-    else if (nose && nose.x <= 0.24) gazeDirection = 'left';
-    else if (nose && nose.x >= 0.76) gazeDirection = 'right';
-    else if (lookLeft > lookRight && lookLeft > 0.42) gazeDirection = 'left';
-    else if (lookRight > 0.42) gazeDirection = 'right';
-    else if (lookUp >= 0.90) gazeDirection = 'up';
-    else gazeDirection = 'right';
+    else if (lookingUp) gazeDirection = 'up';
+    else if (nose && nose.x <= 0.20) gazeDirection = 'left';
+    else if (nose && nose.x >= 0.80) gazeDirection = 'right';
+    else if (lookingLeft && !lookingRight) gazeDirection = 'left';
+    else if (lookingRight && !lookingLeft) gazeDirection = 'right';
+    else gazeDirection = Math.abs(yawOffset) > 0 && yawOffset < 0 ? 'left' : 'right';
   }
 
   // Expression & composure cues

@@ -29,6 +29,7 @@ def analyze_behavior(
         face_visible_pct = None
         multiple_faces = False
         prolonged_offscreen = 0
+        phone_detected_events = 0
         tracking_confidence = "Unavailable"
         observation = "Insufficient visual data"
         engagement = "Unavailable (Camera Not Active)"
@@ -45,6 +46,7 @@ def analyze_behavior(
         if posture_stability is not None:
             posture_stability = round(max(0.0, min(100.0, float(posture_stability))), 1)
         downward_gaze_events = int(vm.get("downward_gaze_events", 0) or 0)
+        phone_detected_events = int(vm.get("phone_detected_events", 0) or 0)
         body_language_indicator = str(vm.get("body_language_indicator") or "").strip() or (
             "Poised & Engaged" if (posture_stability or 0) >= 82 and downward_gaze_events <= 1
             else "Frequent Downward Gaze" if downward_gaze_events >= 2
@@ -62,6 +64,8 @@ def analyze_behavior(
         # Neutral, non-accusatory attention observation
         if multiple_faces:
             observation = "Multiple faces detected"
+        elif phone_detected_events > 0:
+            observation = "Mobile phone detected in frame"
         elif face_visible_pct is not None and face_visible_pct < 60:
             observation = "Face temporarily not visible"
         elif downward_gaze_events >= 2:
@@ -105,12 +109,25 @@ def analyze_behavior(
         voice_confidence_score = round(max(0.0, min(100.0, v_score)), 1)
         voice_confidence_message = "Derived from measurable vocal stability, pause frequency, and hesitation count."
 
-    # Visual body-language confidence blends true screen eye-contact with head posture & downward gaze penalty
+    # Visual body-language confidence blends true screen eye-contact with head posture & downward gaze / phone penalties
     visual_confidence: Optional[float] = None
     if video_present and eye_contact is not None:
         p_val = float(vm.get("posture_stability_pct") or eye_contact)
         down_cnt = int(vm.get("downward_gaze_events", 0) or 0)
-        visual_confidence = round(max(0.0, min(100.0, (eye_contact * 0.55) + (p_val * 0.45) - min(down_cnt * 7.0, 25.0))), 1)
+        phone_cnt = int(vm.get("phone_detected_events", 0) or 0)
+        visual_confidence = round(
+            max(
+                0.0,
+                min(
+                    100.0,
+                    (eye_contact * 0.55)
+                    + (p_val * 0.45)
+                    - min(down_cnt * 7.0, 25.0)
+                    - min(phone_cnt * 12.0, 30.0),
+                ),
+            ),
+            1,
+        )
 
     # Overall observable delivery/confidence score for session aggregation (without faking absent signals)
     components = []
@@ -135,6 +152,7 @@ def analyze_behavior(
         "face_visible_pct": face_visible_pct,
         "posture_stability_pct": vm.get("posture_stability_pct") if video_present else None,
         "downward_gaze_events": int(vm.get("downward_gaze_events", 0) or 0) if video_present else 0,
+        "phone_detected_events": phone_detected_events if video_present else 0,
         "body_language_indicator": (vm.get("body_language_indicator") or body_language_indicator) if video_present else "Unavailable",
         "multiple_faces_detected": multiple_faces,
         "prolonged_offscreen_count": prolonged_offscreen,

@@ -27,6 +27,7 @@ interface CameraTelemetryPanelProps {
   dominantEmotion: string;
   liveFillerCount: number;
   proctoringEventsCount: number;
+  livePhoneDetected: boolean;
 }
 
 export default function CameraTelemetryPanel(props: CameraTelemetryPanelProps) {
@@ -88,6 +89,12 @@ export default function CameraTelemetryPanel(props: CameraTelemetryPanelProps) {
             <span className="bg-black/60 backdrop-blur-md text-slate-300 text-xs px-2 py-1 rounded-full border border-white/10">
               AI Vision 1080p
             </span>
+            {props.livePhoneDetected && (
+              <span className="flex items-center gap-1.5 bg-red-600/95 backdrop-blur-md text-white text-xs px-2.5 py-1 rounded-full font-semibold border border-red-300/40 shadow-lg animate-pulse">
+                <span className="h-2 w-2 rounded-full bg-white" />
+                Phone Detected
+              </span>
+            )}
           </div>
 
           <div className="absolute top-3 right-3 bg-black/70 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10 flex items-center gap-2 text-white font-mono text-sm">
@@ -174,8 +181,17 @@ export default function CameraTelemetryPanel(props: CameraTelemetryPanelProps) {
           </div>
           <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-100">
             <span className="text-gray-400 block mb-1">Integrity Events / Fillers</span>
-            <span className={`font-semibold ${props.liveFillerCount > 2 || props.proctoringEventsCount > 0 ? 'text-amber-600' : 'text-gray-800'}`}>
+            <span
+              className={`font-semibold ${
+                props.livePhoneDetected
+                  ? 'text-red-600'
+                  : props.liveFillerCount > 2 || props.proctoringEventsCount > 0
+                  ? 'text-amber-600'
+                  : 'text-gray-800'
+              }`}
+            >
               {props.proctoringEventsCount} events • {props.liveFillerCount} fillers
+              {props.livePhoneDetected ? ' • Phone!' : ''}
             </span>
           </div>
         </div>

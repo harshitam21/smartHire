@@ -6,7 +6,12 @@ import { downloadSessionReport, formatClockTime } from '../../../../lib/utils';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../../../../store/authStore';
 import type { InterviewSession, InterviewQuestion } from '../../../../types';
-import { getFaceLandmarker, analyzeVideoFrame } from '../../../../lib/faceMonitor';
+import {
+  getFaceLandmarker,
+  analyzeVideoFrame,
+  getPhoneDetector,
+  detectPhoneInFrame,
+} from '../../../../lib/faceMonitor';
 import { createNoiseSuppressedStream } from '../../../../lib/audioNoiseFilter';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import LoadingSpinner from '../../../../components/ui/LoadingSpinner';
@@ -59,6 +64,7 @@ export default function InterviewRoom() {
   const [livePostureScore, setLivePostureScore] = useState<number>(85);
   const [liveFaceCount, setLiveFaceCount] = useState<number>(0);
   const [liveGazeDirection, setLiveGazeDirection] = useState<string>('center');
+  const [livePhoneDetected, setLivePhoneDetected] = useState<boolean>(false);
   const [currentInputMode, setCurrentInputMode] = useState<'spoken' | 'typed' | 'mixed'>('typed');
   const [isVoicePaused, setIsVoicePaused] = useState(false);
   const [lastSpokenSegment, setLastSpokenSegment] = useState('');
@@ -109,6 +115,7 @@ export default function InterviewRoom() {
     sessionFaceMissingSec: 0,
     sessionProlongedGaze: 0,
     sessionDownwardGazeEvents: 0,
+    sessionPhoneDetectedEvents: 0,
     sessionPostureSum: 0,
     sessionPostureSamples: 0,
     bodyLanguageCounts: {} as Record<string, number>,
@@ -122,6 +129,7 @@ export default function InterviewRoom() {
     qMultipleFaces: false,
     qProlongedOffscreen: 0,
     qDownwardGazeEvents: 0,
+    qPhoneDetectedEvents: 0,
     qPostureSum: 0,
     qPostureSamples: 0,
   });
@@ -429,11 +437,12 @@ export default function InterviewRoom() {
     visualStatsRef.current.qMultipleFaces = false;
     visualStatsRef.current.qProlongedOffscreen = 0;
     visualStatsRef.current.qDownwardGazeEvents = 0;
+    visualStatsRef.current.qPhoneDetectedEvents = 0;
     visualStatsRef.current.qPostureSum = 0;
     visualStatsRef.current.qPostureSamples = 0;
   };
 
-  // Real-time MediaPipe FaceLandmarker
+  // Real-time MediaPipe FaceLandmarker (dedicated fast loop so eye tracking never stalls)
   useEffect(() => {
     if (isReviewer || !cameraActive || !permissionGranted || !mediaStream) {
       setEyeContactPct(0);
@@ -447,6 +456,7 @@ export default function InterviewRoom() {
     let cancelled = false;
     let intervalId: any = null;
     const eyeHistory: boolean[] = [];
+    const gazeHistory: string[] = [];
     let consecutiveNoFace = 0;
     let noFaceLogged = false;
     let consecutiveOffscreen = 0;
@@ -464,9 +474,21 @@ export default function InterviewRoom() {
 
       intervalId = setInterval(() => {
         if (!videoRef.current || videoRef.current.readyState < 2) return;
-        const sample = analyzeVideoFrame(landmarker, videoRef.current);
+        let sample;
+        try {
+          sample = analyzeVideoFrame(landmarker, videoRef.current);
+        } catch {
+          return;
+        }
+        // Smooth single-frame gaze flicker using a short majority window
+        gazeHistory.push(sample.gazeDirection);
+        if (gazeHistory.length > 3) gazeHistory.shift();
+        const gazeCounts: Record<string, number> = {};
+        for (const g of gazeHistory) gazeCounts[g] = (gazeCounts[g] || 0) + 1;
+        const smoothedGaze = Object.entries(gazeCounts).sort((a, b) => b[1] - a[1])[0][0];
+
         setLiveFaceCount(sample.faceCount);
-        setLiveGazeDirection(sample.gazeDirection);
+        setLiveGazeDirection(smoothedGaze);
         setLiveBodyLanguage(sample.faceCount > 1 ? 'Multiple Faces' : sample.bodyLanguage);
         setLivePostureScore(sample.postureScore);
 
@@ -588,6 +610,63 @@ export default function InterviewRoom() {
 
     return () => {
       cancelled = true;
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [isReviewer, cameraActive, permissionGranted, mediaStream, session?.status]);
+
+  // Decoupled MediaPipe ObjectDetector (phone detection on slower independent cadence so eye tracking stays responsive)
+  useEffect(() => {
+    if (isReviewer || !cameraActive || !permissionGranted || !mediaStream) {
+      setLivePhoneDetected(false);
+      return;
+    }
+    let cancelled = false;
+    let intervalId: any = null;
+    let startTimeout: any = null;
+    let consecutivePhone = 0;
+    let clearPhoneFrames = 0;
+    let phoneLogged = false;
+
+    startTimeout = setTimeout(async () => {
+      const phoneDetector = await getPhoneDetector();
+      if (cancelled || !phoneDetector) return;
+
+      intervalId = setInterval(() => {
+        if (!videoRef.current || videoRef.current.readyState < 2) return;
+        const phoneSample = detectPhoneInFrame(phoneDetector, videoRef.current);
+        if (!phoneSample) return;
+
+        setLivePhoneDetected(phoneSample.phoneDetected);
+        if (session?.status === 'in_progress') {
+          const vs = visualStatsRef.current;
+          if (phoneSample.phoneDetected) {
+            clearPhoneFrames = 0;
+            consecutivePhone += 1;
+            if ((consecutivePhone >= 2 || phoneSample.confidence >= 0.58) && !phoneLogged) {
+              phoneLogged = true;
+              vs.sessionPhoneDetectedEvents += 1;
+              vs.qPhoneDetectedEvents += 1;
+              logProctoringEvent(
+                'phone_detected',
+                'Mobile phone detected',
+                `Mobile phone detected in camera frame (confidence ${Math.round(phoneSample.confidence * 100)}%).`
+              );
+              toast.error('Warning: Mobile phone detected in frame.');
+            }
+          } else {
+            consecutivePhone = 0;
+            clearPhoneFrames += 1;
+            if (clearPhoneFrames >= 3) {
+              phoneLogged = false;
+            }
+          }
+        }
+      }, 1500);
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      if (startTimeout) clearTimeout(startTimeout);
       if (intervalId) clearInterval(intervalId);
     };
   }, [isReviewer, cameraActive, permissionGranted, mediaStream, session?.status]);
@@ -852,7 +931,7 @@ export default function InterviewRoom() {
     } catch { }
   };
 
-  // LiveKit Room connection
+  // LiveKit Room connection (active for all rounds: HR/Behavioral converse with follow-ups; Technical/Aptitude evaluate spoken answers)
   useEffect(() => {
     if (isReviewer || session?.status !== 'in_progress' || !micActive) return;
 
@@ -962,7 +1041,7 @@ export default function InterviewRoom() {
       });
       room?.disconnect().catch(() => { });
     };
-  }, [session?.status, micActive, sessionId]);
+  }, [session?.status, session?.interview_type, micActive, sessionId]);
 
   useEffect(() => {
     const room = livekitRoomRef.current;
@@ -1164,6 +1243,7 @@ export default function InterviewRoom() {
           multiple_faces_detected: vStats.qMultipleFaces,
           prolonged_offscreen_count: vStats.qProlongedOffscreen,
           downward_gaze_events: vStats.qDownwardGazeEvents,
+          phone_detected_events: vStats.qPhoneDetectedEvents,
         }
       : null;
 
@@ -1278,6 +1358,7 @@ export default function InterviewRoom() {
       let observation = 'Insufficient visual data';
       if (vs.sessionSamples >= 4 && screenFacingPct !== null && faceVisiblePct !== null) {
         if (vs.sessionMultipleFaces > 0) observation = 'Multiple faces detected';
+        else if (vs.sessionPhoneDetectedEvents > 0) observation = 'Mobile phone detected in frame';
         else if (faceVisiblePct < 60) observation = 'Face temporarily not visible';
         else if (vs.sessionDownwardGazeEvents >= 2) observation = 'Repeated downward gaze (possible phone/notes check)';
         else if (vs.sessionProlongedGaze >= 2) observation = 'Prolonged off-screen gaze';
@@ -1297,6 +1378,7 @@ export default function InterviewRoom() {
           posture_stability_pct: postureStabilityPct,
           body_language_indicator: bodyLanguageIndicator,
           downward_gaze_events: vs.sessionDownwardGazeEvents,
+          phone_detected_events: vs.sessionPhoneDetectedEvents,
           face_missing_seconds: Math.round(vs.sessionFaceMissingSec * 10) / 10,
           prolonged_gaze_deviations: vs.sessionProlongedGaze,
           multiple_faces_events: vs.sessionMultipleFaces,
@@ -1355,6 +1437,10 @@ export default function InterviewRoom() {
   const isQuestionAnswered = responses.some((r) => r.question_id === currentQuestion?.id);
   const answeredCount = responses.length;
   const progressPercent = questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
+  const isConversationalMode =
+    session.interview_type === 'hr' ||
+    session.interview_type === 'behavioral' ||
+    session.interview_type === 'comprehensive';
 
   return (
     <div className="space-y-6">
@@ -1393,6 +1479,9 @@ export default function InterviewRoom() {
             )}
             <span className="badge-blue text-xs uppercase">{session.interview_type} Round</span>
             <span className="badge-gray text-xs uppercase">{session.difficulty} Level</span>
+            <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${isConversationalMode ? 'bg-violet-100 text-violet-800' : 'bg-sky-100 text-sky-800'}`}>
+              {isConversationalMode ? 'Conversational Mode' : 'Question-Based Mode'}
+            </span>
           </div>
           <h1 className="text-xl font-bold text-gray-900">{session.title}</h1>
         </div>
@@ -1456,6 +1545,7 @@ export default function InterviewRoom() {
           dominantEmotion={dominantEmotion}
           liveFillerCount={liveFillerCount}
           proctoringEventsCount={proctoringEvents.length}
+          livePhoneDetected={livePhoneDetected}
         />
 
         <div className="lg:col-span-7 space-y-4">
@@ -1535,6 +1625,8 @@ export default function InterviewRoom() {
               ) : (
                 <QuestionAnswerPanel
                   sessionStatus={session.status}
+                  interviewType={session.interview_type}
+                  isConversational={isConversationalMode}
                   currentQuestion={currentQuestion}
                   isQuestionAnswered={isQuestionAnswered}
                   currentQuestionIndex={currentQuestionIndex}

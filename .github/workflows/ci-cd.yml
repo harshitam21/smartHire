@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -50,25 +53,29 @@ jobs:
 
       - name: Compile Python sources
         working-directory: backend
-        run: python -m compileall -q app
+        run: python -m compileall -q app tests
 
       - name: Run pytest suite
         working-directory: backend
         env:
+          PYTHONPATH: .
           DATABASE_URL: postgresql://smarthire_user:smarthire_password@localhost:5432/smarthire_db
           TEST_DATABASE_URL: postgresql://smarthire_user:smarthire_password@localhost:5432/smarthire_test
-          SECRET_KEY: ci-test-secret-key
+          SECRET_KEY: ci-test-secret-key-at-least-32-characters
           ENVIRONMENT: test
+          GEMINI_API_KEY: ""
+          GROQ_API_KEY: ""
         run: pytest tests/ -v
 
       - name: Verify PostgreSQL schema initialization & seed
         working-directory: backend
         env:
+          PYTHONPATH: .
           DATABASE_URL: postgresql://smarthire_user:smarthire_password@localhost:5432/smarthire_db
-          SECRET_KEY: ci-test-secret-key
+          SECRET_KEY: ci-test-secret-key-at-least-32-characters
           ENVIRONMENT: test
         run: |
-          python -c "
+          python - << 'EOF'
           from fastapi.testclient import TestClient
           from app.main import app, seed_initial_data
           from app.core.database import init_db
@@ -80,7 +87,7 @@ jobs:
               assert res.status_code == 200, res.text
               assert res.json()['status'] == 'ok'
           print('PostgreSQL smoke check passed')
-          "
+          EOF
 
   frontend-check:
     name: Frontend Lint, Typecheck & Build
@@ -119,13 +126,16 @@ jobs:
           retention-days: 7
 
   docker-build:
-    name: Validate Docker Images
+    name: Validate Docker Images & Compose
     needs: [backend-test, frontend-check]
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate docker-compose configuration
+        run: docker compose config > /dev/null
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -145,6 +155,7 @@ jobs:
           context: ./frontend
           push: false
           tags: smarthire-frontend:ci
+          build-args: VITE_API_URL=/api/v1
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
 
@@ -158,7 +169,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Deploy Frontend to Vercel (if VERCEL_TOKEN is set)
+      - name: Deploy Frontend to Vercel (if secrets configured)
         if: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
         working-directory: frontend
         env:
@@ -170,17 +181,25 @@ jobs:
           npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
           npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
 
-      - name: Deploy Backend to Fly.io (if FLY_API_TOKEN is set)
+      - name: Setup Flyctl (if FLY_API_TOKEN and fly.toml present)
         if: ${{ secrets.FLY_API_TOKEN != '' }}
         uses: superfly/flyctl-actions/setup-flyctl@master
 
-      - name: Run flyctl deploy
+      - name: Deploy Backend to Fly.io (if FLY_API_TOKEN and fly.toml present)
         if: ${{ secrets.FLY_API_TOKEN != '' }}
         working-directory: backend
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        run: flyctl deploy --remote-only --now
+        run: |
+          if [ -f fly.toml ]; then
+            flyctl deploy --remote-only --now
+          else
+            echo "Skipping Fly.io deploy: backend/fly.toml not found."
+          fi
 
-      - name: Trigger Render Deploy Hook (if RENDER_DEPLOY_HOOK_URL is set)
+      - name: Trigger Render Deploy Hook (if configured)
         if: ${{ secrets.RENDER_DEPLOY_HOOK_URL != '' }}
         run: curl -fsSL -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
+
+      - name: Report deploy hook status
+        run: echo "Deploy stage completed (optional providers run when their repository secrets are configured)."

@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # PostgreSQL Database Container
   postgres:
@@ -29,9 +27,9 @@ services:
     restart: always
     environment:
       PROJECT_NAME: "SmartHire AI"
-      ENVIRONMENT: "production"
+      ENVIRONMENT: "${ENVIRONMENT:-development}"
       DATABASE_URL: "postgresql://smarthire_user:smarthire_password@postgres:5432/smarthire_db"
-      SECRET_KEY: "smarthire-production-secret-key-change-in-production-env"
+      SECRET_KEY: "${SECRET_KEY:-local-docker-dev-secret-key-at-least-32-chars}"
       ACCESS_TOKEN_EXPIRE_MINUTES: 1440
       UPLOAD_DIR: "uploads"
     ports:
@@ -39,6 +37,11 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     volumes:
       - ./backend/uploads:/app/uploads
 
@@ -47,13 +50,15 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        VITE_API_URL: /api/v1
     container_name: smarthire-frontend
     restart: always
     ports:
       - "5173:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   postgres_data:
-

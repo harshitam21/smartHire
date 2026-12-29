@@ -26,8 +26,8 @@ export interface Resume {
   skills: string[];
   technologies: string[];
   experience_years: number;
-  experience_details: { role: string }[];
-  education: { degree: string; field: string; year?: string }[];
+  experience_details: { role: string; company?: string; duration?: string; highlights?: string[] }[];
+  education: { degree: string; field: string; institution?: string; year?: string }[];
   summary?: string;
   uploaded_at: string;
   updated_at?: string;

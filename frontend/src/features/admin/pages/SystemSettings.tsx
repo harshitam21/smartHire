@@ -41,12 +41,26 @@ export default function SystemSettings() {
       100
   );
 
-  const handleSave = () => {
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async () => {
     if (totalPct !== 100) {
       toast.error(`Weights currently sum to ${totalPct}%. Adjust sliders so total equals 100%.`);
       return;
     }
-    toast.success('System configuration updated successfully');
+    setSaving(true);
+    try {
+      const { data } = await api.put('/admin/settings', {
+        scoring_weights: weights,
+        ai_providers: settings.ai_providers,
+      });
+      setSettings((prev: any) => ({ ...prev, ...data }));
+      toast.success('System configuration saved to database');
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Failed to save system configuration');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -136,7 +150,16 @@ export default function SystemSettings() {
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                   Speech-to-Text Transcription Engine
                 </label>
-                <select className="input-field" defaultValue="whisper">
+                <select
+                  className="input-field"
+                  value={settings.ai_providers?.speech_to_text || 'whisper'}
+                  onChange={e =>
+                    setSettings({
+                      ...settings,
+                      ai_providers: { ...(settings.ai_providers || {}), speech_to_text: e.target.value },
+                    })
+                  }
+                >
                   <option value="whisper">Groq / Whisper Large v3 Turbo (Real-time ASR)</option>
                   <option value="deepgram">Deepgram Nova-2</option>
                   <option value="google_speech">Gemini Multimodal Audio Fallback</option>
@@ -147,7 +170,16 @@ export default function SystemSettings() {
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                   Vision &amp; Attention Monitoring Service
                 </label>
-                <select className="input-field" defaultValue="mediapipe">
+                <select
+                  className="input-field"
+                  value={settings.ai_providers?.facial_monitoring || 'mediapipe'}
+                  onChange={e =>
+                    setSettings({
+                      ...settings,
+                      ai_providers: { ...(settings.ai_providers || {}), facial_monitoring: e.target.value },
+                    })
+                  }
+                >
                   <option value="mediapipe">Google MediaPipe FaceLandmarker &amp; Iris Tracking</option>
                   <option value="deepface">DeepFace Emotion Recognition</option>
                   <option value="opencv">OpenCV Landmark Tracker</option>
@@ -158,7 +190,16 @@ export default function SystemSettings() {
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                   Question Generation &amp; Assessment LLM
                 </label>
-                <select className="input-field" defaultValue="gemini-2.5-flash">
+                <select
+                  className="input-field"
+                  value={settings.ai_providers?.llm_engine || 'gemini-2.5-flash'}
+                  onChange={e =>
+                    setSettings({
+                      ...settings,
+                      ai_providers: { ...(settings.ai_providers || {}), llm_engine: e.target.value },
+                    })
+                  }
+                >
                   <option value="gemini-2.5-flash">Google Gemini 2.5 Flash</option>
                   <option value="gpt-4o-mini">OpenAI GPT-4o-mini</option>
                   <option value="claude-3-haiku">Anthropic Claude 3 Haiku</option>
@@ -168,9 +209,9 @@ export default function SystemSettings() {
           </div>
 
           <div className="pt-5 border-t border-slate-100 flex justify-end">
-            <button onClick={handleSave} className="btn-primary px-5 py-2.5 text-sm font-semibold flex items-center gap-2">
+            <button onClick={handleSave} disabled={saving} className="btn-primary px-5 py-2.5 text-sm font-semibold flex items-center gap-2">
               <Save className="h-4 w-4" />
-              Save Configurations
+              {saving ? 'Saving...' : 'Save Configurations'}
             </button>
           </div>
         </div>

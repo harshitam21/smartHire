@@ -1,5 +1,6 @@
-from typing import List, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, status
+import math
+from typing import Any, Dict, List
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
@@ -8,7 +9,7 @@ from app.models.user import User, UserRole
 from app.models.resume import Resume
 from app.models.interview import InterviewSession, InterviewTemplate
 from app.models.audit_log import AuditLog, SystemSetting
-from app.api.deps import require_roles
+from app.api.deps import log_activity, require_roles
 
 router = APIRouter()
 
@@ -97,3 +98,54 @@ def get_system_settings(
         }
         return defaults
     return {s.key: s.value for s in settings_records}
+
+
+@router.put("/settings")
+def update_system_settings(
+    payload: Dict[str, Any],
+    request: Request,
+    current_user: User = Depends(require_roles([UserRole.ADMIN])),
+    db: Session = Depends(get_db)
+):
+    """Persist platform scoring weights, AI provider selections, and rate limits (Admin only)."""
+    allowed_keys = {"scoring_weights", "ai_providers", "rate_limits"}
+    updates = {k: v for k, v in (payload or {}).items() if k in allowed_keys and isinstance(v, dict)}
+    if not updates:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No valid configuration keys supplied")
+
+    if "scoring_weights" in updates:
+        sw = updates["scoring_weights"]
+        required_pillars = ("communication", "confidence", "technical", "professionalism")
+        vals = []
+        for pillar in required_pillars:
+            try:
+                num = float(sw.get(pillar, 0))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail=f"Invalid weight for '{pillar}'")
+            if not math.isfinite(num) or num < 0 or num > 1:
+                raise HTTPException(status_code=400, detail=f"Weight for '{pillar}' must be between 0 and 1")
+            vals.append(num)
+        if abs(sum(vals) - 1.0) > 0.015:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Scoring weights must sum to 100% (currently {round(sum(vals) * 100)}%)",
+            )
+        updates["scoring_weights"] = {p: round(float(sw.get(p, 0)), 4) for p in required_pillars}
+
+    for key, val in updates.items():
+        record = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+        if record:
+            record.value = val
+        else:
+            db.add(SystemSetting(key=key, value=val, description=f"Platform setting: {key}"))
+
+    db.commit()
+    log_activity(
+        db,
+        "SETTINGS_UPDATE",
+        user_id=current_user.id,
+        details={"updated_keys": sorted(updates.keys())},
+        request=request,
+    )
+    all_records = db.query(SystemSetting).all()
+    return {s.key: s.value for s in all_records}

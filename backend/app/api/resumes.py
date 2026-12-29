@@ -11,11 +11,12 @@ from app.models.user import User, UserRole
 from app.models.resume import Resume
 from app.schemas.resume import ResumeOut, ResumeUploadResponse, ResumeSkillExtraction
 from app.services.resume_parser import parse_resume
+from app.services.guardrails import sanitize_filename, validate_upload_magic_bytes
 from app.api.deps import get_current_user, require_roles, log_activity
 
 router = APIRouter()
 
-ALLOWED_EXTENSIONS = {".pdf", ".txt", ".md"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
 
 @router.post("/upload", response_model=ResumeUploadResponse, status_code=status.HTTP_201_CREATED)
 async def upload_resume(
@@ -25,31 +26,39 @@ async def upload_resume(
     db: Session = Depends(get_db)
 ):
     """
-    Upload a resume (PDF, TXT, MD) and execute AI skill extraction,
+    Upload a resume (PDF, DOCX, TXT, MD) and execute AI skill extraction,
     experience parsing, technology detection, and education analysis.
     """
-    # Validate extension
-    file_ext = os.path.splitext(file.filename)[1].lower()
+    # Validate extension and sanitize filename to block path traversal
+    safe_filename = sanitize_filename(file.filename)
+    file_ext = os.path.splitext(safe_filename)[1].lower()
     if file_ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unsupported file format '{file_ext}'. Allowed formats: {', '.join(ALLOWED_EXTENSIONS)}"
         )
-    
-    # Ensure upload directory exists
-    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
 
-    # Unique filename
-    unique_filename = f"{uuid.uuid4().hex}_{file.filename}"
-    file_path = os.path.join(settings.UPLOAD_DIR, unique_filename)
+    # Ensure upload directory exists and enforce resolved-path containment
+    upload_root = os.path.abspath(settings.UPLOAD_DIR)
+    os.makedirs(upload_root, exist_ok=True)
+    unique_filename = f"{uuid.uuid4().hex}_{safe_filename}"
+    file_path = os.path.abspath(os.path.join(upload_root, unique_filename))
+    if not file_path.startswith(upload_root + os.sep):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid upload filename.")
 
-    # Save to disk
-    contents = await file.read()
+    # Save to disk after size and magic-byte verification
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    contents = await file.read(max_bytes + 1)
     file_size = len(contents)
-    if file_size > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
+    if file_size > max_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"File exceeds maximum size limit of {settings.MAX_UPLOAD_SIZE_MB}MB"
+        )
+    if not validate_upload_magic_bytes(file_ext, contents):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Uploaded file content does not match expected '{file_ext}' format."
         )
 
     with open(file_path, "wb") as f:
@@ -61,7 +70,7 @@ async def upload_resume(
     # Save to Database
     resume = Resume(
         user_id=current_user.id,
-        filename=file.filename,
+        filename=safe_filename,
         file_path=file_path,
         file_size=file_size,
         summary=parsed_data["summary"],
@@ -143,6 +152,46 @@ def get_resume_skills(
         education=resume.education or [],
         summary=resume.summary
     )
+
+@router.post("/{resume_id}/reparse", response_model=ResumeOut)
+def reparse_resume(
+    resume_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Re-run the hybrid parser on an existing uploaded resume file to refresh extracted fields."""
+    resume = db.query(Resume).filter(Resume.id == resume_id).first()
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    if current_user.role not in [UserRole.RECRUITER, UserRole.ADMIN] and resume.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to re-parse this resume")
+
+    if not resume.file_path or not os.path.exists(resume.file_path):
+        raise HTTPException(status_code=404, detail="Original resume file is no longer available on disk")
+
+    parsed_data = parse_resume(resume.file_path)
+    resume.summary = parsed_data["summary"]
+    resume.skills = parsed_data["skills"]
+    resume.technologies = parsed_data["technologies"]
+    resume.experience_years = parsed_data["experience_years"]
+    resume.experience_details = parsed_data["experience_details"]
+    resume.education = parsed_data["education"]
+    resume.raw_text = parsed_data["raw_text"]
+
+    db.commit()
+    db.refresh(resume)
+
+    log_activity(
+        db,
+        "RESUME_REPARSE",
+        user_id=current_user.id,
+        details={"resume_id": resume.id, "skills_count": len(parsed_data["skills"])},
+        request=request
+    )
+    return ResumeOut.model_validate(resume)
+
 
 @router.delete("/{resume_id}")
 def delete_resume(

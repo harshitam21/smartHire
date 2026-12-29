@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Upload, FileText, CheckCircle2, Trash2, Loader2, Sparkles, Briefcase, GraduationCap, Code } from 'lucide-react';
+import { Upload, FileText, CheckCircle2, Trash2, Loader2, Sparkles, Briefcase, GraduationCap, Code, RefreshCw } from 'lucide-react';
 import api from '../../../lib/api';
 import toast from 'react-hot-toast';
 import type { Resume } from '../../../types';
@@ -8,6 +8,7 @@ export default function ResumeManager() {
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [reparsingId, setReparsingId] = useState<number | null>(null);
   const [selectedResume, setSelectedResume] = useState<Resume | null>(null);
 
   const fetchResumes = async () => {
@@ -64,13 +65,27 @@ export default function ResumeManager() {
     }
   };
 
+  const handleReparse = async (id: number) => {
+    setReparsingId(id);
+    try {
+      const { data } = await api.post(`/resumes/${id}/reparse`);
+      toast.success('Resume re-analyzed with updated AI parser');
+      setResumes((prev) => prev.map((r) => (r.id === id ? data : r)));
+      if (selectedResume?.id === id) setSelectedResume(data);
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Failed to re-analyze resume');
+    } finally {
+      setReparsingId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Resume & Skill Intelligence</h1>
           <p className="text-sm text-gray-500">
-            Upload your resume (PDF or TXT) to automatically extract skills, experience, and generate interview readiness insights.
+            Upload your resume (PDF, DOCX, or TXT) to automatically extract skills, experience, and generate interview readiness insights.
           </p>
         </div>
 
@@ -89,7 +104,7 @@ export default function ResumeManager() {
             )}
             <input
               type="file"
-              accept=".pdf,.txt,.md"
+              accept=".pdf,.docx,.txt,.md"
               className="hidden"
               onChange={handleFileUpload}
               disabled={uploading}
@@ -107,12 +122,12 @@ export default function ResumeManager() {
           <FileText className="h-16 w-16 text-gray-300 mx-auto mb-4" />
           <h3 className="text-lg font-bold text-gray-800">No Resumes Uploaded Yet</h3>
           <p className="text-sm text-gray-500 max-w-md mx-auto mt-1 mb-6">
-            Upload your PDF or Text resume to trigger automated AI skill parsing, tech stack detection, and interview profile generation.
+            Upload your PDF, DOCX, or Text resume to trigger automated AI skill parsing, tech stack detection, and interview profile generation.
           </p>
           <label className="btn-primary cursor-pointer inline-flex items-center gap-2">
             <Upload className="h-4 w-4" />
             Upload Your First Resume
-            <input type="file" accept=".pdf,.txt,.md" className="hidden" onChange={handleFileUpload} />
+            <input type="file" accept=".pdf,.docx,.txt,.md" className="hidden" onChange={handleFileUpload} />
           </label>
         </div>
       ) : (
@@ -160,9 +175,20 @@ export default function ResumeManager() {
             <div className="lg:col-span-2 space-y-6">
               {/* Summary card */}
               <div className="card space-y-4">
-                <div className="flex items-center gap-2 text-primary-700 font-semibold text-lg border-b pb-3">
-                  <Sparkles className="h-5 w-5 text-primary-600" />
-                  AI-Generated Profile Summary
+                <div className="flex items-center justify-between gap-2 border-b pb-3">
+                  <div className="flex items-center gap-2 text-primary-700 font-semibold text-lg">
+                    <Sparkles className="h-5 w-5 text-primary-600" />
+                    AI-Generated Profile Summary
+                  </div>
+                  <button
+                    onClick={() => handleReparse(selectedResume.id)}
+                    disabled={reparsingId === selectedResume.id}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-50 transition"
+                    title="Re-run parser on uploaded file"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${reparsingId === selectedResume.id ? 'animate-spin' : ''}`} />
+                    {reparsingId === selectedResume.id ? 'Re-analyzing...' : 'Re-analyze'}
+                  </button>
                 </div>
                 <p className="text-sm text-gray-700 leading-relaxed bg-[#fff9f4] p-4 rounded-xl border border-orange-100">
                   {selectedResume.summary || 'Summary could not be determined.'}
@@ -214,11 +240,22 @@ export default function ResumeManager() {
                   </div>
 
                   {selectedResume.experience_details.length > 0 ? (
-                    <ul className="space-y-1.5 pt-2">
+                    <ul className="space-y-2 pt-2">
                       {selectedResume.experience_details.map((d, i) => (
-                        <li key={i} className="text-xs text-gray-600 flex items-center gap-1.5">
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                          {d.role}
+                        <li key={i} className="text-xs text-gray-600 flex items-start gap-1.5">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 flex-shrink-0" />
+                          <div>
+                            <span className="font-semibold text-gray-800">{d.role}</span>
+                            {d.company && <span className="text-gray-600"> • {d.company}</span>}
+                            {d.duration && <span className="block text-[11px] text-gray-400">{d.duration}</span>}
+                            {d.highlights && d.highlights.length > 0 && (
+                              <ul className="mt-1 space-y-0.5 text-[11px] text-gray-500 list-disc list-inside">
+                                {d.highlights.map((h, hi) => (
+                                  <li key={hi}>{h}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -238,6 +275,7 @@ export default function ResumeManager() {
                         <div key={i} className="p-2.5 bg-gray-50 rounded-lg border border-gray-100">
                           <p className="text-xs font-bold text-gray-800">{edu.degree}</p>
                           <p className="text-xs text-gray-600">{edu.field}</p>
+                          {edu.institution && <p className="text-[11px] text-gray-500 mt-0.5">{edu.institution}</p>}
                           {edu.year && <p className="text-[11px] text-gray-400 mt-0.5">Year: {edu.year}</p>}
                         </div>
                       ))}

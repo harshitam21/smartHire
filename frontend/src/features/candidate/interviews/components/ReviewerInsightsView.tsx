@@ -25,6 +25,20 @@ export default function ReviewerInsightsView({
   const voiceSum: any = session.detailed_metrics?.voice_communication_summary || {};
   const visSum: any = session.detailed_metrics?.visual_attention_summary || {};
   const procTimeline: any[] = session.detailed_metrics?.proctoring_timeline || [];
+  const dimLabels = session.detailed_metrics?.dimension_labels || {
+    technical: 'Technical',
+    communication: 'Communication',
+    confidence: 'Confidence',
+    professionalism: 'Professionalism',
+  };
+  const weights = session.detailed_metrics?.rubric_weights || {
+    technical: 0.3,
+    communication: 0.3,
+    confidence: 0.25,
+    professionalism: 0.15,
+  };
+  const typeMetrics = session.detailed_metrics?.type_metrics;
+  const modeLabel = session.detailed_metrics?.interview_mode_label;
 
   return (
     <div className="space-y-6">
@@ -40,6 +54,11 @@ export default function ReviewerInsightsView({
             <span className="text-gray-300">•</span>
             <span className="badge-blue text-xs uppercase">{session.interview_type} Round</span>
             <span className="badge-gray text-xs uppercase">{session.difficulty} Level</span>
+            {modeLabel && (
+              <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-violet-100 text-violet-800">
+                {modeLabel}
+              </span>
+            )}
           </div>
           <h1 className="text-xl font-bold text-gray-900">{session.title} — Evaluation Insights</h1>
         </div>
@@ -89,22 +108,78 @@ export default function ReviewerInsightsView({
           <span className="text-2xl font-extrabold text-primary-700">{session.overall_score}%</span>
         </div>
         <div className="card text-center">
-          <span className="text-xs text-gray-500 block">Technical (30%)</span>
+          <span className="text-xs text-gray-500 block">
+            {dimLabels.technical} ({Math.round((weights.technical ?? 0.3) * 100)}%)
+          </span>
           <span className="text-xl font-bold text-gray-900">{session.technical_score}%</span>
         </div>
         <div className="card text-center">
-          <span className="text-xs text-gray-500 block">Communication (30%)</span>
+          <span className="text-xs text-gray-500 block">
+            {dimLabels.communication} ({Math.round((weights.communication ?? 0.3) * 100)}%)
+          </span>
           <span className="text-xl font-bold text-gray-900">{session.communication_score}%</span>
         </div>
         <div className="card text-center">
-          <span className="text-xs text-gray-500 block">Confidence (25%)</span>
+          <span className="text-xs text-gray-500 block">
+            {dimLabels.confidence} ({Math.round((weights.confidence ?? 0.25) * 100)}%)
+          </span>
           <span className="text-xl font-bold text-gray-900">{session.confidence_score}%</span>
         </div>
         <div className="card text-center">
-          <span className="text-xs text-gray-500 block">Professionalism (15%)</span>
+          <span className="text-xs text-gray-500 block">
+            {dimLabels.professionalism} ({Math.round((weights.professionalism ?? 0.15) * 100)}%)
+          </span>
           <span className="text-xl font-bold text-gray-900">{session.professionalism_score}%</span>
         </div>
       </div>
+
+      {session.detailed_metrics?.scoring_breakdown?.formula && (
+        <p className="text-xs text-slate-600 bg-slate-50 px-4 py-2 rounded-xl border border-slate-200">
+          <strong>Scoring Formula:</strong> {session.detailed_metrics.scoring_breakdown.formula} • Substantive answers:{' '}
+          {session.detailed_metrics.scoring_breakdown.substantive_answers_count ?? 0} • Non-substantive:{' '}
+          {session.detailed_metrics.scoring_breakdown.non_substantive_answers_count ?? 0}
+        </p>
+      )}
+
+      {(session.detailed_metrics?.guardrail_summary?.total_flags ?? 0) > 0 && (
+        <p className="text-xs text-rose-800 bg-rose-50 px-4 py-2.5 rounded-xl border border-rose-200 font-medium">
+          <strong>Guardrail Notices ({session.detailed_metrics?.guardrail_summary?.total_flags}):</strong>{' '}
+          {Object.entries(session.detailed_metrics?.guardrail_summary?.counts_by_type || {})
+            .map(([k, v]) => `${k.replace(/_/g, ' ')} (${v})`)
+            .join(' • ')}
+        </p>
+      )}
+
+      {typeMetrics?.metrics && typeMetrics.metrics.length > 0 && (
+        <div className="card space-y-2.5">
+          <h3 className="text-sm font-bold text-slate-900">Round-Specific Evaluation Metrics ({typeMetrics.mode_label})</h3>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+            {typeMetrics.metrics.map((m: any, idx: number) => (
+              <div key={idx} className="bg-slate-50 p-2.5 rounded-lg border border-slate-100">
+                <span className="text-slate-400 block">{m.label}</span>
+                <strong className="text-slate-900">{m.value}</strong>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {session.detailed_metrics?.personality_ethics && (
+        <div className="card space-y-2.5 border-violet-200 bg-violet-50/30">
+          <h3 className="text-sm font-bold text-violet-950">Personality &amp; Ethics Profile</h3>
+          <p className="text-xs text-slate-700">{session.detailed_metrics.personality_ethics.ethical_observation}</p>
+          <div className="flex flex-wrap gap-2">
+            {(session.detailed_metrics.personality_ethics.personality_traits || []).map((trait: string, ti: number) => (
+              <span
+                key={ti}
+                className="bg-white text-violet-800 border border-violet-200 px-3 py-1 rounded-full font-semibold text-xs"
+              >
+                {trait}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         <div className="card space-y-2">
@@ -202,7 +277,7 @@ export default function ReviewerInsightsView({
                   <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-100 col-span-2">
                     <span className="text-slate-400 block">Integrity &amp; Gaze Events</span>
                     <strong className="text-slate-900">
-                      {visSum.downward_gaze_events ?? 0} downward gaze • {visSum.tab_switch_count ?? 0} tab switches • {visSum.multiple_faces_events ?? 0} multi-face
+                      {visSum.downward_gaze_events ?? 0} downward gaze • {visSum.phone_detected_events ?? 0} phone • {visSum.tab_switch_count ?? 0} tab switches • {visSum.multiple_faces_events ?? 0} multi-face
                     </strong>
                   </div>
                 </div>

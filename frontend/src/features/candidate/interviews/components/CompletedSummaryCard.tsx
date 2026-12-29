@@ -22,34 +22,113 @@ export default function CompletedSummaryCard({
   onDownloadRecording,
   onReattempt,
 }: CompletedSummaryCardProps) {
+  const dimLabels = session.detailed_metrics?.dimension_labels || {
+    technical: 'Technical',
+    communication: 'Communication',
+    confidence: 'Confidence',
+    professionalism: 'Professionalism',
+  };
+  const weights = session.detailed_metrics?.rubric_weights || {
+    technical: 0.3,
+    communication: 0.3,
+    confidence: 0.25,
+    professionalism: 0.15,
+  };
+  const typeMetrics = session.detailed_metrics?.type_metrics;
+  const modeLabel = session.detailed_metrics?.interview_mode_label;
+
   return (
     <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 space-y-4">
-      <div className="flex items-center gap-2 text-emerald-800 font-bold">
-        <Award className="h-5 w-5 text-emerald-600" /> Interview Completed &amp; Evaluated
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-emerald-800 font-bold">
+          <Award className="h-5 w-5 text-emerald-600" /> Interview Completed &amp; Evaluated
+        </div>
+        {modeLabel && (
+          <span className="text-[11px] font-semibold bg-white text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+            {modeLabel}
+          </span>
+        )}
       </div>
-      <div className="text-sm text-emerald-900">
-        Overall Candidate Performance Score:{' '}
-        <span className="text-xl font-extrabold text-emerald-700">{session.overall_score}%</span>
+      <div className="text-sm text-emerald-900 space-y-1">
+        <div>
+          Overall Candidate Performance Score:{' '}
+          <span className="text-xl font-extrabold text-emerald-700">{session.overall_score}%</span>
+        </div>
+        {session.detailed_metrics?.scoring_breakdown?.formula && (
+          <p className="text-[11px] text-emerald-800/80">
+            {session.detailed_metrics.scoring_breakdown.formula}
+          </p>
+        )}
+        {(session.detailed_metrics?.guardrail_summary?.total_flags ?? 0) > 0 && (
+          <p className="text-[11px] text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 font-medium">
+            Guardrail Notices ({session.detailed_metrics?.guardrail_summary?.total_flags}):{' '}
+            {Object.entries(session.detailed_metrics?.guardrail_summary?.counts_by_type || {})
+              .map(([k, v]) => `${k.replace(/_/g, ' ')} (${v})`)
+              .join(' • ')}
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
         <div className="bg-white p-2.5 rounded-lg border border-emerald-100">
-          <span className="text-gray-500 block">Communication</span>
+          <span className="text-gray-500 block">
+            {dimLabels.communication} ({Math.round((weights.communication ?? 0.3) * 100)}%)
+          </span>
           <span className="font-bold text-gray-800">{session.communication_score}%</span>
         </div>
         <div className="bg-white p-2.5 rounded-lg border border-emerald-100">
-          <span className="text-gray-500 block">Confidence</span>
+          <span className="text-gray-500 block">
+            {dimLabels.confidence} ({Math.round((weights.confidence ?? 0.25) * 100)}%)
+          </span>
           <span className="font-bold text-gray-800">{session.confidence_score}%</span>
         </div>
         <div className="bg-white p-2.5 rounded-lg border border-emerald-100">
-          <span className="text-gray-500 block">Technical</span>
+          <span className="text-gray-500 block">
+            {dimLabels.technical} ({Math.round((weights.technical ?? 0.3) * 100)}%)
+          </span>
           <span className="font-bold text-gray-800">{session.technical_score}%</span>
         </div>
         <div className="bg-white p-2.5 rounded-lg border border-emerald-100">
-          <span className="text-gray-500 block">Professionalism</span>
+          <span className="text-gray-500 block">
+            {dimLabels.professionalism} ({Math.round((weights.professionalism ?? 0.15) * 100)}%)
+          </span>
           <span className="font-bold text-gray-800">{session.professionalism_score}%</span>
         </div>
       </div>
+
+      {typeMetrics?.metrics && typeMetrics.metrics.length > 0 && (
+        <div className="bg-white border border-emerald-200 rounded-xl p-3.5 space-y-2 text-xs">
+          <span className="font-bold text-gray-800 block">Round-Specific Metrics ({typeMetrics.mode_label})</span>
+          <div className="grid grid-cols-2 gap-2">
+            {typeMetrics.metrics.map((m: any, idx: number) => (
+              <div key={idx} className="bg-emerald-50/50 p-2 rounded-lg border border-emerald-100">
+                <span className="text-gray-500 block text-[11px]">{m.label}</span>
+                <strong className="text-gray-900">{m.value}</strong>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {session.detailed_metrics?.personality_ethics && (
+        <div className="bg-white border border-violet-200 rounded-xl p-3.5 space-y-2 text-xs">
+          <span className="font-bold text-violet-950 block">Personality &amp; Ethics Analysis</span>
+          <p className="text-gray-700">{session.detailed_metrics.personality_ethics.ethical_observation}</p>
+          {Array.isArray(session.detailed_metrics.personality_ethics.personality_traits) &&
+            session.detailed_metrics.personality_ethics.personality_traits.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {session.detailed_metrics.personality_ethics.personality_traits.map((trait: string, ti: number) => (
+                  <span
+                    key={ti}
+                    className="bg-violet-50 text-violet-800 border border-violet-200 px-2.5 py-0.5 rounded-full font-semibold text-[11px]"
+                  >
+                    {trait}
+                  </span>
+                ))}
+              </div>
+            )}
+        </div>
+      )}
 
       {session.strengths && session.strengths.length > 0 && (
         <div className="text-xs space-y-1">
@@ -174,6 +253,18 @@ export default function CompletedSummaryCard({
               <span>
                 Downward Gaze Events:{' '}
                 <strong>{session.detailed_metrics.visual_attention_summary.downward_gaze_events ?? 0}</strong>
+              </span>
+              <span>
+                Phone Detections:{' '}
+                <strong
+                  className={
+                    (session.detailed_metrics.visual_attention_summary.phone_detected_events ?? 0) > 0
+                      ? 'text-rose-600'
+                      : undefined
+                  }
+                >
+                  {session.detailed_metrics.visual_attention_summary.phone_detected_events ?? 0}
+                </strong>
               </span>
               <span>Tab Switches: <strong>{session.detailed_metrics.visual_attention_summary.tab_switch_count ?? 0}</strong></span>
             </div>

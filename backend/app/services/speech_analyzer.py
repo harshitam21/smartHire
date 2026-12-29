@@ -46,11 +46,11 @@ def _text_structure_score(text: str) -> float:
 
     score = 100.0
     if avg_sl < 5 or avg_sl > 38:
-        score -= 15.0
+        score -= 18.0
     if sc < 2 and wc > 20:
         score -= 10.0
-    if wc < 10:
-        score -= 20.0
+    if wc < 15:
+        score *= wc / 15.0
     return max(0.0, min(100.0, round(score, 1)))
 
 
@@ -128,22 +128,25 @@ def analyze_speech(
     avg_vol_db = acoustic.get("avg_volume_db")
 
     clarity_score = 100.0
-    if word_count == 0 and speaking_duration < 1.0:
+    if spoken_wc == 0 and speaking_duration < 1.0:
         clarity_score = 0.0
     else:
         clarity_score -= min(filler_info["total_count"] * 4.5, 25.0)
         if avg_sentence_len > 0 and (avg_sentence_len < 5 or avg_sentence_len > 38):
-            clarity_score -= 12.0
+            clarity_score -= 15.0
         if pace_rating in ("slow", "fast"):
             clarity_score -= 10.0
         if long_pauses > 2:
             clarity_score -= min((long_pauses - 2) * 5.0, 18.0)
         if vol_consistency is not None and float(vol_consistency) < 50:
             clarity_score -= 10.0
+        # Prevent 1-11 word utterances from receiving inflated 85-100% clarity scores
+        if spoken_wc < 12:
+            clarity_score *= max(0.0, spoken_wc / 12.0)
         clarity_score = max(0.0, min(100.0, round(clarity_score, 1)))
 
     # Observable delivery classification (no emotional claims)
-    if spoken_wc < 4 and speaking_duration < 2.0:
+    if spoken_wc < 8 and speaking_duration < 4.0:
         delivery_indicator = "Insufficient evidence"
     elif vol_consistency is not None and float(vol_consistency) < 45:
         delivery_indicator = "Inconsistent vocal delivery"

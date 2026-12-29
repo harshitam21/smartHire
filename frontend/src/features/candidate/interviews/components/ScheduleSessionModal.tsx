@@ -62,11 +62,11 @@ export default function ScheduleSessionModal({
               value={interviewType}
               onChange={(e) => setInterviewType(e.target.value as InterviewType)}
             >
-              <option value="technical">Technical</option>
-              <option value="behavioral">Behavioral</option>
-              <option value="hr">HR Round</option>
-              <option value="aptitude">Aptitude &amp; Logic</option>
-              <option value="comprehensive">Comprehensive</option>
+              <option value="technical">Technical (Question-Based)</option>
+              <option value="aptitude">Aptitude &amp; Logic (Question-Based)</option>
+              <option value="behavioral">Behavioral STAR (Conversational)</option>
+              <option value="hr">HR Round (Conversational)</option>
+              <option value="comprehensive">Comprehensive (Mixed)</option>
             </select>
           </div>
           <div>

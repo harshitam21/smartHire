@@ -210,6 +210,19 @@ def test_milestone3_speech_and_vision_analysis(client):
     assert vision["eye_contact_pct"] == 88.0
     assert vision["engagement_level"] == "Mostly facing the screen"
     assert vision["behavioral_confidence_score"] > 70
+    assert vision["phone_detected_events"] == 0
+
+    vision_with_phone = analyze_behavior(
+        audio_present=True,
+        video_present=True,
+        eye_contact_pct=88.0,
+        dominant_emotion="confident",
+        hesitation_count=1,
+        visual_metrics={"phone_detected_events": 2},
+    )
+    assert vision_with_phone["phone_detected_events"] == 2
+    assert vision_with_phone["attention_observation"] == "Mobile phone detected in frame"
+    assert vision_with_phone["behavioral_confidence_score"] < vision["behavioral_confidence_score"]
 
     # End-to-end API check with telemetry
     reg_resp = client.post(
@@ -283,7 +296,18 @@ def test_savable_report_and_reattempt_history(client):
             "video_present": True,
         },
     )
-    first_comp = client.post(f"/api/v1/interviews/sessions/{sid}/complete", headers=headers).json()
+    first_comp = client.post(
+        f"/api/v1/interviews/sessions/{sid}/complete",
+        headers=headers,
+        json={
+            "visual_attention_summary": {
+                "observation": "Mobile phone detected in frame",
+                "phone_detected_events": 1,
+                "downward_gaze_events": 2,
+                "tab_switch_count": 0,
+            }
+        },
+    ).json()
     first_score = first_comp["overall_score"]
     assert first_score > 0
 
@@ -292,10 +316,12 @@ def test_savable_report_and_reattempt_history(client):
     assert html_rep.status_code == 200
     assert "SmartHire AI" in html_rep.text
     assert "Frontend React Round" in html_rep.text
+    assert "<strong>Phone Detections:</strong> 1" in html_rep.text
 
     json_rep = client.get(f"/api/v1/interviews/sessions/{sid}/report?format=json", headers=headers)
     assert json_rep.status_code == 200
     assert json_rep.json()["scores"]["overall"] == first_score
+    assert json_rep.json()["detailed_metrics"]["visual_attention_summary"]["phone_detected_events"] == 1
 
     # Reattempt should archive attempt #1 into attempt_history
     reattempt_resp = client.post(f"/api/v1/interviews/sessions/{sid}/reattempt", headers=headers)
@@ -372,3 +398,70 @@ def test_recruiter_portal_workflows(client):
     # Recruiter can delete template
     del_resp = client.delete(f"/api/v1/interviews/templates/{tmpl_id}", headers=rec_headers)
     assert del_resp.status_code == 200
+
+
+def test_interview_type_modes_question_isolation_and_metrics():
+    """Verify strict type-specific questions, conversational vs question-based modes, and distinct metrics."""
+    from app.services.interview_generator import generate_interview_questions
+    from app.services.scoring_engine import compute_session_scores
+
+    tech_skills = ["Python", "Docker", "Kubernetes", "PostgreSQL"]
+
+    # HR & Behavioral must be conversational and free of technical framework leaks
+    hr_qs = generate_interview_questions("hr", "mid", "Product Team", skills=tech_skills, num_questions=5)
+    assert len(hr_qs) == 5
+    assert all(q["interview_mode"] == "conversational" for q in hr_qs)
+    hr_text = " ".join(q["question"].lower() for q in hr_qs)
+    for forbidden in ("python", "docker", "kubernetes", "postgresql", "gil", "sql"):
+        assert forbidden not in hr_text
+
+    beh_qs = generate_interview_questions("behavioral", "mid", "Engineering", skills=tech_skills, num_questions=5)
+    assert len(beh_qs) == 5
+    assert all(q["interview_mode"] == "conversational" for q in beh_qs)
+    assert any("star" in q["category"].lower() for q in beh_qs)
+
+    # Technical & Aptitude must be question-based
+    tech_qs = generate_interview_questions("technical", "mid", "Backend", skills=tech_skills, num_questions=4)
+    apt_qs = generate_interview_questions("aptitude", "mid", "Engineering", skills=tech_skills, num_questions=4)
+    assert all(q["interview_mode"] == "question_based" for q in tech_qs)
+    assert all(q["interview_mode"] == "question_based" for q in apt_qs)
+
+    # Verify type-specific scoring weights, labels, and round metrics differ per interview type
+    sample_resp = [{
+        "question_id": 1,
+        "answer_text": (
+            "During a tight launch deadline, I was honest and transparent with stakeholders about the risk, "
+            "listened with empathy to everyone's perspective, took full ownership and responsibility, "
+            "and resolved the issue with fairness and integrity so the team succeeded."
+        ),
+        "duration_seconds": 65,
+        "audio_present": True,
+        "video_present": True,
+    }]
+    hr_scores = compute_session_scores(hr_qs[:2], sample_resp, interview_type="hr")
+    beh_scores = compute_session_scores(beh_qs[:2], sample_resp, interview_type="behavioral")
+    apt_scores = compute_session_scores(apt_qs[:2], sample_resp, interview_type="aptitude")
+    tech_scores = compute_session_scores(tech_qs[:2], sample_resp, interview_type="technical")
+
+    assert hr_scores["detailed_metrics"]["interview_mode"] == "conversational"
+    assert hr_scores["detailed_metrics"]["rubric_weights"]["communication"] == 0.35
+    assert hr_scores["detailed_metrics"]["dimension_labels"]["technical"] == "Ethics & Values Alignment"
+    hr_pe = hr_scores["detailed_metrics"]["personality_ethics"]
+    assert hr_pe["ethics_integrity_score"] >= 70
+    assert hr_pe["empathy_eq_score"] >= 65
+    assert hr_pe["accountability_ownership_score"] >= 65
+    assert len(hr_pe["personality_traits"]) >= 2
+
+    assert beh_scores["detailed_metrics"]["interview_mode"] == "conversational"
+    assert any(m["label"] == "STAR Structure Coverage" for m in beh_scores["detailed_metrics"]["type_metrics"]["metrics"])
+    assert beh_scores["detailed_metrics"]["personality_ethics"]["ethics_integrity_score"] >= 70
+
+    assert apt_scores["detailed_metrics"]["interview_mode"] == "question_based"
+    assert apt_scores["detailed_metrics"]["rubric_weights"]["technical"] == 0.50
+    assert apt_scores["detailed_metrics"]["dimension_labels"]["technical"] == "Analytical Accuracy"
+    assert apt_scores["detailed_metrics"]["personality_ethics"] is None
+
+    assert tech_scores["detailed_metrics"]["interview_mode"] == "question_based"
+    assert tech_scores["detailed_metrics"]["rubric_weights"]["technical"] == 0.45
+    assert tech_scores["detailed_metrics"]["personality_ethics"] is None
+
