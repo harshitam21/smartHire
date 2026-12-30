@@ -123,3 +123,47 @@ def test_role_based_access_control(client):
     )
     assert rec_create_tpl.status_code == 201
     assert rec_create_tpl.json()["title"] == "Backend Engineering Screening"
+
+
+def test_admin_self_registration_blocked_and_portal_login_isolated(client):
+    # Public registration must block role='admin'
+    blocked = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "attacker_admin@smarthire.ai",
+            "password": "Password123!",
+            "full_name": "Attacker",
+            "role": "admin",
+        },
+    )
+    assert blocked.status_code == 403
+
+    # Register a candidate and verify they cannot sign in through the recruiter portal
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "portal_cand@smarthire.ai",
+            "password": "Password123!",
+            "full_name": "Portal Cand",
+            "role": "candidate",
+        },
+    )
+    wrong_portal = client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": "portal_cand@smarthire.ai",
+            "password": "Password123!",
+            "expected_role": "recruiter",
+        },
+    )
+    assert wrong_portal.status_code == 403
+
+    right_portal = client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": "portal_cand@smarthire.ai",
+            "password": "Password123!",
+            "expected_role": "candidate",
+        },
+    )
+    assert right_portal.status_code == 200

@@ -5,6 +5,7 @@ import Layout from './components/layout/Layout';
 import ProtectedRoute from './components/layout/ProtectedRoute';
 
 import RegisterPage from './features/auth/pages/RegisterPage';
+import RoleLoginPage from './features/auth/pages/RoleLoginPage';
 import LandingPage from './features/landing/pages/LandingPage';
 
 import CandidateDashboard from './features/candidate/dashboard/CandidateDashboard';
@@ -42,7 +43,10 @@ export default function App() {
       <Toaster position="top-right" />
       <Routes>
         <Route path="/home" element={<LandingPage />} />
-        <Route path="/login" element={<Navigate to="/" replace />} />
+        <Route path="/login" element={<Navigate to="/login/candidate" replace />} />
+        <Route path="/login/candidate" element={<RoleLoginPage role="candidate" />} />
+        <Route path="/login/recruiter" element={<RoleLoginPage role="recruiter" />} />
+        <Route path="/admin/login" element={<RoleLoginPage role="admin" />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/" element={<RootRedirect />} />
 

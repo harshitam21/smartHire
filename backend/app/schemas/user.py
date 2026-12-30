@@ -17,6 +17,7 @@ class UserCreate(UserBase):
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+    expected_role: Optional[UserRole] = None
 
 class UserUpdate(BaseModel):
     full_name: Optional[str] = None

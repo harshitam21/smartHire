@@ -8,9 +8,9 @@ import { ModularBoardSection, RubricSection } from '../components/LandingSection
 import RolePortalsSection from '../components/RolePortalsSection';
 
 export default function LandingPage() {
-  const [prefillRole, setPrefillRole] = useState<'candidate' | 'recruiter' | 'admin' | null>(null);
+  const [prefillRole, setPrefillRole] = useState<'candidate' | 'recruiter' | null>(null);
 
-  const scrollToLogin = (role: 'candidate' | 'recruiter' | 'admin' | null = null) => {
+  const scrollToLogin = (role: 'candidate' | 'recruiter' | null = null) => {
     if (role) setPrefillRole(role);
     const el = document.getElementById('login');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -55,37 +55,25 @@ export default function LandingPage() {
               Instant Workspace Access
             </span>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-2xl">
-              Launch your Candidate Mock Interview Studio, Recruiter Comparison Portal, or Admin Console
-              immediately—use your account credentials or choose a one-click demo role.
+              Sign in through the dedicated Candidate or Recruiter portal below, or open your role login page directly.
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-              <button
-                type="button"
-                onClick={() => scrollToLogin('candidate')}
-                className="text-left p-4 rounded-2xl border border-slate-200 bg-[#f7f8fa] hover:bg-[#fff3e8]/60 hover:border-orange-200 transition space-y-1"
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 max-w-xl">
+              <Link
+                to="/login/candidate"
+                className="text-left p-4 rounded-2xl border border-slate-200 bg-[#f7f8fa] hover:bg-[#fff3e8]/60 hover:border-orange-200 transition space-y-1 block"
               >
-                <div className="text-xs font-bold text-[#ff6b00]">Candidate</div>
+                <div className="text-xs font-bold text-[#ff6b00]">Candidate Login</div>
                 <div className="text-sm font-semibold text-slate-900">Voice &amp; Video Prep</div>
-                <div className="text-[11px] text-slate-500">Click to prefill credentials</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToLogin('recruiter')}
-                className="text-left p-4 rounded-2xl border border-slate-200 bg-[#f7f8fa] hover:bg-violet-50/70 hover:border-violet-200 transition space-y-1"
+                <div className="text-[11px] text-slate-500">Email, password, or Google</div>
+              </Link>
+              <Link
+                to="/login/recruiter"
+                className="text-left p-4 rounded-2xl border border-slate-200 bg-[#f7f8fa] hover:bg-violet-50/70 hover:border-violet-200 transition space-y-1 block"
               >
-                <div className="text-xs font-bold text-violet-600">Recruiter</div>
+                <div className="text-xs font-bold text-violet-600">Recruiter Login</div>
                 <div className="text-sm font-semibold text-slate-900">Insights &amp; Leaderboard</div>
-                <div className="text-[11px] text-slate-500">Click to prefill credentials</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToLogin('admin')}
-                className="text-left p-4 rounded-2xl border border-slate-200 bg-[#f7f8fa] hover:bg-emerald-50/60 hover:border-emerald-200 transition space-y-1"
-              >
-                <div className="text-xs font-bold text-emerald-600">Admin</div>
-                <div className="text-sm font-semibold text-slate-900">Rubrics &amp; Audit Logs</div>
-                <div className="text-[11px] text-slate-500">Click to prefill credentials</div>
-              </button>
+                <div className="text-[11px] text-slate-500">Email and password</div>
+              </Link>
             </div>
           </div>
 

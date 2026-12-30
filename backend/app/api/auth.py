@@ -21,7 +21,12 @@ router = APIRouter()
 
 @router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
 def register(user_in: UserCreate, request: Request, db: Session = Depends(get_db)):
-    """Register a new user account with role-based access."""
+    """Register a new candidate or recruiter account (admin self-registration is blocked)."""
+    if user_in.role == UserRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin accounts cannot be self-registered."
+        )
     existing_user = db.query(User).filter(User.email == user_in.email.lower()).first()
     if existing_user:
         raise HTTPException(
@@ -86,6 +91,12 @@ def login(
     
     if not user.is_active:
         raise HTTPException(status_code=400, detail="User account is deactivated")
+
+    if user_in and user_in.expected_role and user.role != user_in.expected_role:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"This login portal is restricted to {user_in.expected_role.value} accounts.",
+        )
 
     log_activity(db, "USER_LOGIN", user_id=user.id, details={"email": user.email}, request=request)
 

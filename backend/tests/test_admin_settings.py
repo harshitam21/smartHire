@@ -1,15 +1,26 @@
-def test_admin_settings_persistence_and_rbac(client):
+from app.core.security import create_access_token, get_password_hash
+from app.models.user import User, UserRole
+
+
+def test_admin_settings_persistence_and_rbac(client, db_session):
     """Verify PUT /api/v1/admin/settings enforces Admin RBAC, validates sum=100%, and persists."""
     cand = client.post(
         "/api/v1/auth/register",
         json={"email": "cand_set@smarthire.ai", "password": "Password123!", "full_name": "Cand", "role": "candidate"},
     ).json()
-    admin = client.post(
-        "/api/v1/auth/register",
-        json={"email": "adm_set@smarthire.ai", "password": "Password123!", "full_name": "Adm", "role": "admin"},
-    ).json()
+    admin_user = User(
+        email="adm_set@smarthire.ai",
+        hashed_password=get_password_hash("Password123!"),
+        full_name="Adm",
+        role=UserRole.ADMIN,
+        is_active=True,
+    )
+    db_session.add(admin_user)
+    db_session.commit()
+    db_session.refresh(admin_user)
+    admin_token = create_access_token(subject=admin_user.id, role=admin_user.role.value)
     cand_h = {"Authorization": f"Bearer {cand['access_token']}"}
-    adm_h = {"Authorization": f"Bearer {admin['access_token']}"}
+    adm_h = {"Authorization": f"Bearer {admin_token}"}
 
     # Candidate must be rejected with 403
     r_403 = client.put("/api/v1/admin/settings", headers=cand_h, json={"scoring_weights": {"communication": 0.25, "confidence": 0.25, "technical": 0.25, "professionalism": 0.25}})

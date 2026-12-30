@@ -1,22 +1,23 @@
 import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { Brain, Eye, EyeOff, Loader2 } from 'lucide-react';
 import api from '../../../lib/api';
 import { useAuthStore } from '../../../store/authStore';
 import toast from 'react-hot-toast';
-import type { UserRole } from '../../../types';
 import GoogleAuthButton from '../components/GoogleAuthButton';
 
 export default function RegisterPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { setAuth } = useAuthStore();
+  const initialRole: 'candidate' | 'recruiter' = searchParams.get('role') === 'recruiter' ? 'recruiter' : 'candidate';
   const [loading, setLoading] = useState(false);
   const [showPass, setShowPass] = useState(false);
   const [form, setForm] = useState({
     full_name: '',
     email: '',
     password: '',
-    role: 'candidate' as UserRole,
+    role: initialRole,
     organization: '',
     phone: '',
   });
@@ -86,7 +87,7 @@ export default function RegisterPage() {
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Role *</label>
-                <select className="input-field" value={form.role} onChange={e => setForm({...form, role: e.target.value as UserRole})}>
+                <select className="input-field" value={form.role} onChange={e => setForm({...form, role: e.target.value as 'candidate' | 'recruiter'})}>
                   <option value="candidate">Candidate</option>
                   <option value="recruiter">Recruiter</option>
                 </select>
@@ -108,7 +109,12 @@ export default function RegisterPage() {
 
           <p className="text-center text-sm text-gray-500 mt-4">
             Already have an account?{' '}
-            <Link to="/#login" className="text-primary-600 font-medium hover:underline">Sign in</Link>
+            <Link
+              to={form.role === 'recruiter' ? '/login/recruiter' : '/login/candidate'}
+              className="text-primary-600 font-medium hover:underline"
+            >
+              Sign in
+            </Link>
           </p>
         </div>
       </div>

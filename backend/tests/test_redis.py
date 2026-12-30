@@ -9,6 +9,8 @@ from app.core.redis_client import (
     cache_set_json,
     ping_redis,
 )
+from app.core.security import create_access_token, get_password_hash
+from app.models.user import User, UserRole
 
 
 def test_redis_ping_and_json_cache_helpers():
@@ -36,20 +38,22 @@ def test_health_reports_redis_connected(client):
     assert body["redis"] == "connected"
 
 
-def test_template_and_admin_settings_cache_invalidation(client):
+def test_template_and_admin_settings_cache_invalidation(client, db_session):
     # Clear shared cache keys before exercising end-to-end cache behavior
     cache_delete("interviews:templates", "admin:settings", "admin:metrics")
 
-    admin_reg = client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": f"redis_admin_{uuid.uuid4().hex[:8]}@smarthire.ai",
-            "password": "Password123!",
-            "full_name": "Redis Admin",
-            "role": "admin",
-        },
+    admin_user = User(
+        email=f"redis_admin_{uuid.uuid4().hex[:8]}@smarthire.ai",
+        hashed_password=get_password_hash("Password123!"),
+        full_name="Redis Admin",
+        role=UserRole.ADMIN,
+        is_active=True,
     )
-    headers = {"Authorization": f"Bearer {admin_reg.json()['access_token']}"}
+    db_session.add(admin_user)
+    db_session.commit()
+    db_session.refresh(admin_user)
+    admin_token = create_access_token(subject=admin_user.id, role=admin_user.role.value)
+    headers = {"Authorization": f"Bearer {admin_token}"}
 
     # First list populates Redis cache
     first = client.get("/api/v1/interviews/templates", headers=headers)
