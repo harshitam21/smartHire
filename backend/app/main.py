@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.database import init_db, SessionLocal
+from app.core.redis_client import ping_redis
 from app.core.security import get_password_hash
 from app.core.security_middleware import AuthRateLimitMiddleware, SecurityHeadersMiddleware
 from app.models.user import User, UserRole
@@ -121,4 +122,8 @@ def root():
 
 @app.get("/health")
 def health_check():
-    return {"status": "ok", "service": "smarthire-backend"}
+    return {
+        "status": "ok",
+        "service": "smarthire-backend",
+        "redis": "connected" if ping_redis() else "unavailable",
+    }

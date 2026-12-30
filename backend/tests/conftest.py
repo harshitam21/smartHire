@@ -48,10 +48,24 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_
 def setup_test_db():
     """Recreate all tables once per session using an isolated PostgreSQL test database."""
     import app.models  # noqa: F401
+    from app.core.config import settings
+    from app.core.redis_client import get_redis_client
+
+    prev_redis_url = settings.REDIS_URL
+    settings.REDIS_URL = os.getenv("TEST_REDIS_URL", "redis://localhost:6379/15")
+    try:
+        get_redis_client().flushdb()
+    except Exception:
+        pass
 
     Base.metadata.drop_all(bind=test_engine)
     Base.metadata.create_all(bind=test_engine)
     yield
+    try:
+        get_redis_client().flushdb()
+    except Exception:
+        pass
+    settings.REDIS_URL = prev_redis_url
     Base.metadata.drop_all(bind=test_engine)
     test_engine.dispose()
 

@@ -1,5 +1,7 @@
 """Security tests for runtime secret validation, headers, CORS, and auth rate limiting."""
 
+import uuid
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -36,18 +38,30 @@ def test_security_headers_and_cors(client):
 
 
 def test_auth_rate_limit_blocks_excess_login_attempts():
+    from app.core.redis_client import cache_delete_prefix
+
+    prefix = f"ratelimit:test:{uuid.uuid4().hex}"
     mini_app = FastAPI()
     mini_app.add_middleware(SecurityHeadersMiddleware)
-    mini_app.add_middleware(AuthRateLimitMiddleware, max_requests=3, window_seconds=60, enforce_in_test=True)
+    mini_app.add_middleware(
+        AuthRateLimitMiddleware,
+        max_requests=3,
+        window_seconds=60,
+        enforce_in_test=True,
+        key_prefix=prefix,
+    )
 
     @mini_app.post("/api/v1/auth/login")
     def _login():
         return {"ok": True}
 
-    with TestClient(mini_app) as test_client:
-        for _ in range(3):
-            ok_resp = test_client.post("/api/v1/auth/login")
-            assert ok_resp.status_code == 200
-        limited = test_client.post("/api/v1/auth/login")
-        assert limited.status_code == 429
-        assert "retry-after" in limited.headers
+    try:
+        with TestClient(mini_app) as test_client:
+            for _ in range(3):
+                ok_resp = test_client.post("/api/v1/auth/login")
+                assert ok_resp.status_code == 200
+            limited = test_client.post("/api/v1/auth/login")
+            assert limited.status_code == 429
+            assert "retry-after" in limited.headers
+    finally:
+        cache_delete_prefix(prefix)

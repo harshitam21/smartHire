@@ -1,0 +1,28 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# Install runtime dependencies for Silero VAD / ONNX and PostgreSQL client
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    libgomp1 \
+    libpq5 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install LiveKit voice worker dependencies (separate from FastAPI requirements.txt)
+RUN pip install --no-cache-dir \
+    "livekit-agents==1.9.1" \
+    "livekit-plugins-openai==1.9.1" \
+    "livekit-plugins-silero==1.9.1" \
+    "numpy>=2.0.0,<3.0.0" \
+    "psycopg2-binary==2.9.10" \
+    "python-dotenv>=1.0.1" \
+    "httpx>=0.28.1"
+
+# Copy application code (worker uses app.services.livekit_agent & app.services.guardrails)
+COPY app/ ./app/
+
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+
+CMD ["python", "-m", "app.services.livekit_agent", "start"]

@@ -4,7 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
+from app.core.config import settings
 from app.core.database import get_db
+from app.core.redis_client import cache_delete, cache_get_json, cache_set_json
 from app.models.user import User, UserRole
 from app.models.resume import Resume
 from app.models.interview import InterviewSession, InterviewTemplate
@@ -18,7 +20,11 @@ def get_platform_metrics(
     current_user: User = Depends(require_roles([UserRole.ADMIN])),
     db: Session = Depends(get_db)
 ) -> Dict[str, Any]:
-    """Get platform overview statistics for admin dashboard."""
+    """Get platform overview statistics for admin dashboard (cached briefly in Redis)."""
+    cached = cache_get_json("admin:metrics")
+    if cached is not None:
+        return cached
+
     total_users = db.query(User).count()
     candidates = db.query(User).filter(User.role == UserRole.CANDIDATE).count()
     recruiters = db.query(User).filter(User.role == UserRole.RECRUITER).count()
@@ -29,7 +35,7 @@ def get_platform_metrics(
     total_templates = db.query(InterviewTemplate).count()
     recent_activities = db.query(AuditLog).count()
 
-    return {
+    payload = {
         "users": {
             "total": total_users,
             "candidates": candidates,
@@ -49,6 +55,8 @@ def get_platform_metrics(
             "status": "Healthy"
         }
     }
+    cache_set_json("admin:metrics", payload, ttl_seconds=30)
+    return payload
 
 @router.get("/audit-logs")
 def get_audit_logs(
@@ -76,7 +84,11 @@ def get_system_settings(
     current_user: User = Depends(require_roles([UserRole.ADMIN])),
     db: Session = Depends(get_db)
 ):
-    """Get active platform AI and scoring configurations."""
+    """Get active platform AI and scoring configurations (Redis-cached)."""
+    cached = cache_get_json("admin:settings")
+    if cached is not None:
+        return cached
+
     settings_records = db.query(SystemSetting).all()
     if not settings_records:
         # Default configuration seeded if empty
@@ -96,8 +108,11 @@ def get_system_settings(
                 "max_interviews_per_day": 5
             }
         }
+        cache_set_json("admin:settings", defaults, ttl_seconds=settings.REDIS_CACHE_TTL_SECONDS)
         return defaults
-    return {s.key: s.value for s in settings_records}
+    result = {s.key: s.value for s in settings_records}
+    cache_set_json("admin:settings", result, ttl_seconds=settings.REDIS_CACHE_TTL_SECONDS)
+    return result
 
 
 @router.put("/settings")
@@ -140,6 +155,7 @@ def update_system_settings(
             db.add(SystemSetting(key=key, value=val, description=f"Platform setting: {key}"))
 
     db.commit()
+    cache_delete("admin:settings", "admin:metrics")
     log_activity(
         db,
         "SETTINGS_UPDATE",
@@ -148,4 +164,6 @@ def update_system_settings(
         request=request,
     )
     all_records = db.query(SystemSetting).all()
-    return {s.key: s.value for s in all_records}
+    result = {s.key: s.value for s in all_records}
+    cache_set_json("admin:settings", result, ttl_seconds=settings.REDIS_CACHE_TTL_SECONDS)
+    return result

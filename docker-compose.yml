@@ -18,6 +18,22 @@ services:
       timeout: 5s
       retries: 5
 
+  # Redis Cache & Rate-Limit Store
+  redis:
+    image: redis:7-alpine
+    container_name: smarthire-redis
+    restart: always
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   # FastAPI Backend Service
   backend:
     build:
@@ -29,6 +45,7 @@ services:
       PROJECT_NAME: "SmartHire AI"
       ENVIRONMENT: "${ENVIRONMENT:-development}"
       DATABASE_URL: "postgresql://smarthire_user:smarthire_password@postgres:5432/smarthire_db"
+      REDIS_URL: "redis://redis:6379/0"
       SECRET_KEY: "${SECRET_KEY:-local-docker-dev-secret-key-at-least-32-chars}"
       ACCESS_TOKEN_EXPIRE_MINUTES: 1440
       UPLOAD_DIR: "uploads"
@@ -36,6 +53,8 @@ services:
       - "8000:8000"
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
@@ -62,3 +81,4 @@ services:
 
 volumes:
   postgres_data:
+  redis_data:

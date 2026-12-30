@@ -27,6 +27,10 @@ class Settings(BaseSettings):
         "postgresql://smarthire_user:smarthire_password@localhost:5432/smarthire_db",
     )
 
+    # Redis (caching & distributed rate limiting)
+    REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    REDIS_CACHE_TTL_SECONDS: int = int(os.getenv("REDIS_CACHE_TTL_SECONDS", "300"))
+
     # Uploads
     UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", "uploads")
     MAX_UPLOAD_SIZE_MB: int = 10

@@ -12,8 +12,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.config import settings
-
 from app.core.database import get_db
+from app.core.redis_client import cache_delete, cache_get_json, cache_set_json
 from app.models.user import User, UserRole
 from app.models.interview import InterviewTemplate, InterviewSession, SessionStatus
 from app.schemas.interview import (
@@ -137,6 +137,7 @@ def create_template(
     db.add(template)
     db.commit()
     db.refresh(template)
+    cache_delete("interviews:templates", "admin:metrics")
     log_activity(db, "TEMPLATE_CREATE", user_id=current_user.id, details={"template_id": template.id}, request=request)
     return InterviewTemplateOut.model_validate(template)
 
@@ -145,9 +146,15 @@ def list_templates(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """List available interview templates."""
+    """List available interview templates (Redis-cached)."""
+    cached = cache_get_json("interviews:templates")
+    if cached is not None:
+        return [InterviewTemplateOut.model_validate(t) for t in cached]
+
     templates = db.query(InterviewTemplate).order_by(InterviewTemplate.created_at.desc()).all()
-    return [InterviewTemplateOut.model_validate(t) for t in templates]
+    payload = [InterviewTemplateOut.model_validate(t).model_dump(mode="json") for t in templates]
+    cache_set_json("interviews:templates", payload, ttl_seconds=settings.REDIS_CACHE_TTL_SECONDS)
+    return [InterviewTemplateOut.model_validate(t) for t in payload]
 
 @router.delete("/templates/{template_id}")
 def delete_template(
@@ -162,6 +169,7 @@ def delete_template(
         raise HTTPException(status_code=404, detail="Template not found")
     db.delete(tmpl)
     db.commit()
+    cache_delete("interviews:templates", "admin:metrics")
     log_activity(db, "TEMPLATE_DELETE", user_id=current_user.id, details={"template_id": template_id}, request=request)
     return {"message": "Template deleted successfully"}
 
