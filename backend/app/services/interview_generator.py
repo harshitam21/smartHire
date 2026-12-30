@@ -8,6 +8,8 @@ Produces strictly type-specific questions and interaction modes:
 
 import json
 import logging
+import os
+import re
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -233,6 +235,55 @@ def _build_type_prompt_guidance(
     )
 
 
+def _redact_api_key(text: str) -> str:
+    """Strip Gemini/provider API keys from exception strings before logging or returning to clients."""
+    return re.sub(r"(key=)[^&\s'\"\\]+", r"\1[REDACTED]", str(text or ""))
+
+
+def _parse_and_validate_question_list(
+    raw_text: str,
+    itype: str,
+    difficulty: str,
+    mode: str,
+    source_kind: str,
+    source_label: str,
+    num_questions: int,
+) -> List[Dict[str, Any]]:
+    parsed = json.loads(raw_text)
+    if isinstance(parsed, dict):
+        # Handle JSON-object wrappers like {"questions": [...]} returned by OpenAI/Groq JSON mode
+        for key in ("questions", "items", "data"):
+            if isinstance(parsed.get(key), list):
+                parsed = parsed[key]
+                break
+    if not isinstance(parsed, list) or not parsed:
+        raise ValueError("LLM returned an empty or invalid question list.")
+
+    results: List[Dict[str, Any]] = []
+    for idx, item in enumerate(parsed[:num_questions], start=1):
+        if not isinstance(item, dict) or "question" not in item:
+            continue
+        results.append({
+            "id": idx,
+            "question": item["question"],
+            "category": item.get("category", itype.title()),
+            "difficulty": item.get("difficulty", difficulty),
+            "expected_keywords": item.get("expected_keywords", []),
+            "tips": item.get("tips", ""),
+            "interview_type": itype,
+            "interview_mode": mode,
+            "interview_source": source_kind,
+            "source": source_label,
+            "time_limit_seconds": 120,
+        })
+    validated = filter_and_validate_questions(itype, results)
+    for idx, q in enumerate(validated, start=1):
+        q["id"] = idx
+    if not validated:
+        raise ValueError("No valid type-isolated questions returned by LLM.")
+    return validated
+
+
 def generate_questions_with_gemini(
     interview_type: str,
     difficulty: str,
@@ -243,11 +294,15 @@ def generate_questions_with_gemini(
     interview_source: str = "role_based",
 ) -> List[Dict[str, Any]]:
     """
-    Generate type-specific interview questions using the Google Gemini REST API.
-    Raises RuntimeError if GEMINI_API_KEY is not configured or the API call fails.
+    Generate type-specific interview questions using real LLM providers with lighter-model fallback:
+    1. settings.GEMINI_MODEL (e.g. gemini-2.5-flash)
+    2. gemini-2.5-flash-lite (lighter Gemini fallback on 503/429/transient failure)
+    3. Groq (GROQ_API_KEY) if configured
+    Raises RuntimeError if no API key is configured or all providers fail.
     """
-    api_key = (settings.GEMINI_API_KEY or "").strip()
-    if not api_key:
+    api_key = (settings.GEMINI_API_KEY or os.getenv("GEMINI_API_KEY", "")).strip()
+    groq_key = (getattr(settings, "GROQ_API_KEY", "") or os.getenv("GROQ_API_KEY", "")).strip()
+    if not api_key and not groq_key:
         raise RuntimeError("GEMINI_API_KEY is not configured for question generation.")
 
     itype = (interview_type or "technical").lower()
@@ -263,62 +318,88 @@ def generate_questions_with_gemini(
         interview_source=source_kind,
     )
 
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{settings.GEMINI_MODEL}:generateContent?key={api_key}"
-    )
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "temperature": 0.45,
-        },
-    }
+    last_error = "No provider succeeded."
 
-    try:
-        with httpx.Client(timeout=20.0) as client:
-            resp = client.post(url, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+    if api_key:
+        models_to_try = [settings.GEMINI_MODEL]
+        if "gemini-2.5-flash-lite" not in models_to_try:
+            models_to_try.append("gemini-2.5-flash-lite")
 
-        raw_text = (
-            data.get("candidates", [{}])[0]
-            .get("content", {})
-            .get("parts", [{}])[0]
-            .get("text", "")
-        )
-        parsed = json.loads(raw_text)
-        if not isinstance(parsed, list) or not parsed:
-            raise ValueError("Gemini returned an empty or invalid question list.")
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.45,
+            },
+        }
+        for model in models_to_try:
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model}:generateContent?key={api_key}"
+            )
+            try:
+                with httpx.Client(timeout=20.0) as client:
+                    resp = client.post(url, json=payload)
+                    resp.raise_for_status()
+                    data = resp.json()
 
-        results: List[Dict[str, Any]] = []
-        for idx, item in enumerate(parsed[:num_questions], start=1):
-            if not isinstance(item, dict) or "question" not in item:
-                continue
-            results.append({
-                "id": idx,
-                "question": item["question"],
-                "category": item.get("category", itype.title()),
-                "difficulty": item.get("difficulty", difficulty),
-                "expected_keywords": item.get("expected_keywords", []),
-                "tips": item.get("tips", ""),
-                "interview_type": itype,
-                "interview_mode": mode,
-                "interview_source": source_kind,
-                "source": f"Gemini AI ({settings.GEMINI_MODEL})",
-                "time_limit_seconds": 120,
-            })
-        validated = filter_and_validate_questions(itype, results)
-        for idx, q in enumerate(validated, start=1):
-            q["id"] = idx
-        if not validated:
-            raise ValueError("No valid type-isolated questions returned by Gemini.")
-        return validated
-    except RuntimeError:
-        raise
-    except Exception as exc:
-        logger.warning("Gemini question generation failed: %s", exc)
-        raise RuntimeError(f"Gemini question generation failed: {exc}") from exc
+                raw_text = (
+                    data.get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [{}])[0]
+                    .get("text", "")
+                )
+                return _parse_and_validate_question_list(
+                    raw_text=raw_text,
+                    itype=itype,
+                    difficulty=difficulty,
+                    mode=mode,
+                    source_kind=source_kind,
+                    source_label=f"Gemini AI ({model})",
+                    num_questions=num_questions,
+                )
+            except Exception as exc:
+                safe_err = _redact_api_key(str(exc))
+                last_error = f"{model}: {safe_err}"
+                logger.warning("Gemini question generation (%s) failed: %s", model, safe_err)
+
+    if groq_key:
+        groq_model = getattr(settings, "GROQ_MODEL", "") or os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                resp = client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": groq_model,
+                        "temperature": 0.45,
+                        "response_format": {"type": "json_object"},
+                        "messages": [
+                            {
+                                "role": "system",
+                                "content": "Return a JSON object with a single key \"questions\" containing the requested JSON array.",
+                            },
+                            {"role": "user", "content": prompt},
+                        ],
+                    },
+                )
+                resp.raise_for_status()
+                raw_text = resp.json()["choices"][0]["message"]["content"]
+            return _parse_and_validate_question_list(
+                raw_text=raw_text,
+                itype=itype,
+                difficulty=difficulty,
+                mode=mode,
+                source_kind=source_kind,
+                source_label=f"Groq AI ({groq_model})",
+                num_questions=num_questions,
+            )
+        except Exception as exc:
+            safe_err = _redact_api_key(str(exc))
+            last_error = f"{groq_model}: {safe_err}"
+            logger.warning("Groq question generation (%s) failed: %s", groq_model, safe_err)
+
+    raise RuntimeError(f"Question generation failed across all models ({last_error}).")
 
 
 def generate_interview_questions(

@@ -96,3 +96,73 @@ def test_api_endpoints_return_503_when_llm_keys_missing(client, monkeypatch):
     )
     complete_resp = client.post(f"/api/v1/interviews/sessions/{sid}/complete", headers=headers)
     assert complete_resp.status_code == 503
+
+
+@pytest.mark.no_llm_mock
+def test_question_generator_falls_back_to_lighter_model_and_redacts_key(monkeypatch):
+    import httpx
+    from app.services import interview_generator
+
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-secret-key-12345")
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+    called_urls = []
+
+    class _FakeResp:
+        def __init__(self, status_code, payload, url):
+            self.status_code = status_code
+            self._payload = payload
+            self.request = httpx.Request("POST", url)
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError(
+                    f"Server error '{self.status_code}' for url '{self.request.url}'",
+                    request=self.request,
+                    response=httpx.Response(self.status_code, request=self.request),
+                )
+
+        def json(self):
+            return self._payload
+
+    class _FakeClient:
+        def __init__(self, timeout=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            called_urls.append(url)
+            if "gemini-2.5-flash:" in url:
+                return _FakeResp(503, {}, url)
+            return _FakeResp(
+                200,
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": '[{"question": "Why would you use a Python set over a list for token lookups?", "category": "Data Structures", "difficulty": "entry", "expected_keywords": ["hashing", "O(1)"], "tips": "Compare lookup complexity."}]'
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+                url,
+            )
+
+    monkeypatch.setattr(interview_generator.httpx, "Client", _FakeClient)
+    qs = generate_interview_questions("technical", "entry", "Python Developer", num_questions=1)
+    assert len(qs) == 1
+    assert "gemini-2.5-flash-lite" in qs[0]["source"]
+    assert any("gemini-2.5-flash:" in u for u in called_urls)
+    assert any("gemini-2.5-flash-lite:" in u for u in called_urls)
+    assert "test-secret-key-12345" not in interview_generator._redact_api_key("url?key=test-secret-key-12345")

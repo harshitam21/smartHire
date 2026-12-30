@@ -2,6 +2,7 @@ import base64
 import io
 import logging
 import os
+import re
 import uuid
 from typing import Any, Dict, List, Optional
 from datetime import datetime, timezone
@@ -814,8 +815,9 @@ async def transcribe_audio(
         )
         return {"transcript": transcript}
     except Exception as exc:
-        logger.warning("Gemini transcription failed: %s", exc)
-        raise HTTPException(status_code=502, detail=f"Transcription failed: {exc}")
+        safe_err = re.sub(r"(key=)[^&\s'\"\\]+", r"\1[REDACTED]", str(exc))
+        logger.warning("Gemini transcription failed: %s", safe_err)
+        raise HTTPException(status_code=502, detail=f"Transcription failed: {safe_err}")
 
 
 class AIReplyRequest(BaseModel):
@@ -884,25 +886,29 @@ async def get_ai_interviewer_reply(
     last_error: Optional[Exception] = None
 
     if gemini_key:
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{settings.GEMINI_MODEL}:generateContent?key={gemini_key}"
-        )
-        try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
-                resp.raise_for_status()
-                data = resp.json()
-            raw_reply = (
-                data.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "")
-                .strip()
+        for model in dict.fromkeys([settings.GEMINI_MODEL, "gemini-2.5-flash-lite"]):
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model}:generateContent?key={gemini_key}"
             )
-        except Exception as exc:
-            last_error = exc
-            logger.warning("Gemini AI reply failed for session %s: %s", session_id, exc)
+            try:
+                async with httpx.AsyncClient(timeout=20.0) as client:
+                    resp = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
+                    resp.raise_for_status()
+                    data = resp.json()
+                raw_reply = (
+                    data.get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [{}])[0]
+                    .get("text", "")
+                    .strip()
+                )
+                if raw_reply:
+                    break
+            except Exception as exc:
+                safe_err = re.sub(r"(key=)[^&\s'\"\\]+", r"\1[REDACTED]", str(exc))
+                last_error = Exception(safe_err)
+                logger.warning("Gemini AI reply (%s) failed for session %s: %s", model, session_id, safe_err)
 
     if not raw_reply and groq_key:
         try:
