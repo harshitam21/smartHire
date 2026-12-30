@@ -134,6 +134,22 @@ export default function InterviewRoom() {
     qPostureSamples: 0,
   });
   const lastTypedMsRef = useRef<number>(0);
+  const isUserTypingRef = useRef<boolean>(false);
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentQuestionIndexRef = useRef<number>(0);
+
+  useEffect(() => {
+    currentQuestionIndexRef.current = currentQuestionIndex;
+  }, [currentQuestionIndex]);
+
+  const sendTypingState = (typing: boolean) => {
+    const room = livekitRoomRef.current;
+    if (!room) return;
+    try {
+      const payload = new TextEncoder().encode(JSON.stringify({ typing }));
+      room.localParticipant.publishData(payload, { reliable: true, topic: 'typing_state' }).catch(() => { });
+    } catch { }
+  };
 
   const [isVideoRecording, setIsVideoRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -943,6 +959,11 @@ export default function InterviewRoom() {
         };
 
         room.on(RoomEvent.ParticipantConnected, (p) => markAgentConnected(p.identity));
+        room.on(RoomEvent.ParticipantDisconnected, (p) => {
+          if (!cancelled && p.identity?.startsWith('agent-')) {
+            setLivekitConnected(false);
+          }
+        });
         room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
           if (room) setAudioPlaybackBlocked(!room.canPlaybackAudio);
         });
@@ -969,7 +990,7 @@ export default function InterviewRoom() {
             } catch { }
             return;
           }
-          if (topic !== 'transcript' || isVoicePausedRef.current) return;
+          if (topic !== 'transcript' || isVoicePausedRef.current || isUserTypingRef.current) return;
           try {
             const msg = JSON.parse(new TextDecoder().decode(payload));
             const t = (msg.transcript || '').trim();
@@ -1045,8 +1066,8 @@ export default function InterviewRoom() {
     } catch { }
   }, [livekitConnected, currentQuestionIndex]);
 
-  const requestAiReply = async (userMsg: string) => {
-    const q = session?.questions?.[currentQuestionIndex];
+  const requestAiReply = async (userMsg: string, questionIdx = currentQuestionIndexRef.current) => {
+    const q = session?.questions?.[questionIdx];
     const trimmed = userMsg.trim();
     if (!q || trimmed.split(/\s+/).filter(Boolean).length < 2) return;
     setIsAiReplying(true);
@@ -1056,7 +1077,7 @@ export default function InterviewRoom() {
         user_message: trimmed,
         expected_keywords: q.expected_keywords || [],
       });
-      if (data.reply) {
+      if (data.reply && questionIdx === currentQuestionIndexRef.current) {
         setAiReply(data.reply);
       }
     } catch (err: any) {
@@ -1097,15 +1118,21 @@ export default function InterviewRoom() {
         if (e.data.size > 0) chunks.push(e.data);
       };
       rec.onstop = async () => {
+        const capturedIdx = currentQuestionIndexRef.current;
         const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
         setIsRecordingAudio(false);
-        if (stopped || isVoicePausedRef.current || blob.size < 1200) return;
+        if (stopped || isVoicePausedRef.current || isUserTypingRef.current || blob.size < 1200) return;
         setIsTranscribing(true);
         try {
           const formData = new FormData();
           formData.append('file', blob, 'speech.webm');
           const { data } = await api.post('/interviews/transcribe', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
-          if (data.transcript?.trim() && !isVoicePausedRef.current) {
+          if (
+            data.transcript?.trim() &&
+            !isVoicePausedRef.current &&
+            !isUserTypingRef.current &&
+            capturedIdx === currentQuestionIndexRef.current
+          ) {
             const text = data.transcript.trim();
             lastSpokenSegmentRef.current = text;
             setLastSpokenSegment(text);
@@ -1114,7 +1141,7 @@ export default function InterviewRoom() {
             setSpokenWordsState(spokenWordsRef.current);
             updateInputModeBadge();
             setAnswerText((prev) => (prev ? `${prev.trimEnd()} ${text}` : text));
-            await requestAiReply(text);
+            await requestAiReply(text, capturedIdx);
           }
         } catch (err: any) {
           const detail = err?.response?.data?.detail || 'Speech transcription failed.';
@@ -1129,7 +1156,7 @@ export default function InterviewRoom() {
     };
 
     const vadInterval = setInterval(() => {
-      if (stopped || isVoicePausedRef.current) {
+      if (stopped || isVoicePausedRef.current || isUserTypingRef.current) {
         voicedPolls = 0;
         if (speaking) {
           speaking = false;
@@ -1280,6 +1307,10 @@ export default function InterviewRoom() {
     responsesList = session?.responses || []
   ) => {
     const clampedIdx = Math.max(0, Math.min(idx, Math.max(0, questionsList.length - 1)));
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    isUserTypingRef.current = false;
+    sendTypingState(isVoicePausedRef.current);
+    currentQuestionIndexRef.current = clampedIdx;
     setCurrentQuestionIndex(clampedIdx);
     setAnswerText(getSavedAnswerForQuestion(questionsList[clampedIdx], responsesList));
     setInterimTranscript('');
@@ -1663,6 +1694,7 @@ export default function InterviewRoom() {
                     isVoicePausedRef.current = next;
                     setIsVoicePaused(next);
                     setInterimTranscript('');
+                    sendTypingState(next || isUserTypingRef.current);
                   }}
                   onUndoLastPhrase={() => {
                     const seg = lastSpokenSegmentRef.current;
@@ -1685,6 +1717,17 @@ export default function InterviewRoom() {
                   }}
                   onAnswerChange={(nextVal) => {
                     lastTypedMsRef.current = Date.now();
+                    if (!isUserTypingRef.current) {
+                      isUserTypingRef.current = true;
+                      setInterimTranscript('');
+                      sendTypingState(true);
+                    }
+                    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+                    typingTimeoutRef.current = setTimeout(() => {
+                      isUserTypingRef.current = false;
+                      sendTypingState(isVoicePausedRef.current);
+                    }, 2500);
+
                     const added = nextVal.length - answerText.length;
                     if (!nextVal.trim()) {
                       spokenCharsRef.current = 0;

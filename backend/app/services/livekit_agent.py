@@ -320,9 +320,15 @@ class InterviewerAgent(Agent):
     def __init__(self, instructions: str, allow_follow_up: bool = False) -> None:
         super().__init__(instructions=instructions)
         self._allow_follow_up = allow_follow_up
+        self._is_typing = False
+
+    def set_typing(self, typing: bool) -> None:
+        self._is_typing = bool(typing)
 
     async def stt_node(self, audio, model_settings):
         async for ev in Agent.default.stt_node(self, audio, model_settings):
+            if self._is_typing:
+                continue
             alts = getattr(ev, "alternatives", None)
             if alts:
                 cleaned = _normalize_transcript_text(alts[0].text)
@@ -334,6 +340,8 @@ class InterviewerAgent(Agent):
     async def on_user_turn_completed(
         self, turn_ctx: lk_llm.ChatContext, new_message: lk_llm.ChatMessage
     ) -> None:
+        if self._is_typing:
+            raise StopResponse()
         cleaned = _normalize_transcript_text(_extract_message_text(new_message))
         low = cleaned.lower().strip(".,!? ")
         if not cleaned or low in _NOISE_HALLUCINATIONS or len(low) < 3:
@@ -342,7 +350,8 @@ class InterviewerAgent(Agent):
         if checked["blocked_for_reply"] and checked["boundary_message"]:
             logger.warning("LiveKit turn blocked by guardrails: %s", checked["flags"])
             try:
-                await self.session.say(checked["boundary_message"], allow_interruptions=True)
+                if os.getenv("LIVEKIT_ENABLE_CLOUD_TTS", "").lower() == "true":
+                    await self.session.say(checked["boundary_message"], allow_interruptions=True)
             except Exception:
                 pass
             raise StopResponse()
@@ -382,9 +391,9 @@ async def entrypoint(ctx: JobContext) -> None:
         )
 
     vad = silero.VAD.load(
-        min_speech_duration=0.25,
-        min_silence_duration=0.65,
-        activation_threshold=0.58,
+        min_speech_duration=0.35,
+        min_silence_duration=0.75,
+        activation_threshold=0.65,
     )
 
     # Use Groq Whisper Large v3 Turbo (paired with Silero VAD via StreamAdapter) locked to English + domain prompt
@@ -407,19 +416,24 @@ async def entrypoint(ctx: JobContext) -> None:
             language="en",
         )
 
-    session = AgentSession(
+    cloud_tts_enabled = os.getenv("LIVEKIT_ENABLE_CLOUD_TTS", "").lower() == "true"
+    session_kwargs = dict(
         vad=vad,
-        min_endpointing_delay=0.6,
+        min_endpointing_delay=0.7,
         max_endpointing_delay=2.5,
-        min_interruption_duration=0.5,
-        preemptive_generation=True,
+        min_interruption_duration=0.6,
+        preemptive_generation=False,
         stt=stt_engine,
         llm=llm,
-        tts="deepgram/aura-2",
     )
+    if cloud_tts_enabled:
+        session_kwargs["tts"] = "deepgram/aura-2"
+    session = AgentSession(**session_kwargs)
 
     @session.on("user_input_transcribed")
     def on_user_input_transcribed(ev):
+        if agent._is_typing:
+            return
         text = _normalize_transcript_text(getattr(ev, "transcript", "") or "")
         if not text:
             return
@@ -443,7 +457,15 @@ async def entrypoint(ctx: JobContext) -> None:
 
     @ctx.room.on("data_received")
     def on_data_received(data_packet):
-        if getattr(data_packet, "topic", None) != "question_context":
+        topic = getattr(data_packet, "topic", None)
+        if topic == "typing_state":
+            try:
+                msg = json.loads(data_packet.data.decode("utf-8"))
+                agent.set_typing(bool(msg.get("typing", False)))
+            except Exception as exc:
+                logger.warning("Failed to update typing state: %s", exc)
+            return
+        if topic != "question_context":
             return
         try:
             msg = json.loads(data_packet.data.decode("utf-8"))
@@ -462,11 +484,15 @@ async def entrypoint(ctx: JobContext) -> None:
         ),
     )
 
-    await session.say(
+    welcome_text = (
         f"Welcome {session_ctx['candidate_name']}. Take a moment to read the prompt on your screen, "
-        "and share your answer whenever you're ready.",
-        allow_interruptions=True,
+        "and share your answer whenever you're ready."
     )
+    if cloud_tts_enabled:
+        await session.say(welcome_text, allow_interruptions=True)
+    else:
+        payload = json.dumps({"reply": welcome_text}).encode("utf-8")
+        asyncio.create_task(ctx.room.local_participant.publish_data(payload, topic="ai_reply"))
 
 
 if __name__ == "__main__":
