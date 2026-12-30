@@ -1,0 +1,12 @@
+{
+  "name": "smarthire",
+  "spa_fallback": "/index.html",
+  "routes": {
+    "/home": { "status": 200, "to": "/index.html" },
+    "/register": { "status": 200, "to": "/index.html" },
+    "/login": { "status": 200, "to": "/index.html" },
+    "/candidate/*": { "status": 200, "to": "/index.html" },
+    "/recruiter/*": { "status": 200, "to": "/index.html" },
+    "/admin/*": { "status": 200, "to": "/index.html" }
+  }
+}
