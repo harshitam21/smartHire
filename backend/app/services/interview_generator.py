@@ -31,6 +31,36 @@ def get_interview_mode(interview_type: str) -> str:
     return INTERVIEW_MODE_BY_TYPE.get((interview_type or "technical").lower(), "question_based")
 
 
+def _build_difficulty_guidance(difficulty: str) -> str:
+    """Return strict scope, complexity, and phrasing constraints for the target level."""
+    lvl = (difficulty or "mid").lower()
+    if lvl == "entry":
+        return (
+            "DIFFICULTY CALIBRATION — ENTRY / FRESHER LEVEL (STRICT):\n"
+            "- Ask approachable, fundamental questions suitable for a student, intern, or 0–1 yr fresher.\n"
+            "- Keep each question SHORT and DIRECT: 1 concise sentence (under ~25 words), ONE concept per question — NO multi-part mega-questions.\n"
+            "- Focus on core basics, simple practical usage, everyday debugging, and straightforward explanations.\n"
+            "- NEVER ask distributed system design, sharding, high-throughput pipelines, consensus algorithms, Kafka/Kubernetes internals, or senior architecture trade-offs.\n"
+        )
+    if lvl == "senior":
+        return (
+            "DIFFICULTY CALIBRATION — SENIOR LEVEL:\n"
+            "- Ask realistic architecture, scalability, reliability, performance optimization, and trade-off questions.\n"
+            "- Keep each question focused and concise (1–2 sentences).\n"
+        )
+    if lvl == "lead":
+        return (
+            "DIFFICULTY CALIBRATION — LEAD / STAFF LEVEL:\n"
+            "- Ask high-leverage system strategy, multi-service architecture, failure-domain isolation, capacity planning, and technical leadership questions.\n"
+            "- Keep each question focused and concise (1–2 sentences).\n"
+        )
+    return (
+        "DIFFICULTY CALIBRATION — MID LEVEL:\n"
+        "- Ask practical implementation, API/data modeling, testing, debugging, and everyday trade-off questions.\n"
+        "- Keep each question clear and concise (1–2 sentences) — avoid over-engineered multi-part prompts.\n"
+    )
+
+
 def _build_type_prompt_guidance(
     itype: str,
     difficulty: str,
@@ -40,8 +70,18 @@ def _build_type_prompt_guidance(
     num_questions: int,
     interview_source: str = "role_based",
 ) -> str:
-    """Build strictly role-based or explicitly resume-based Gemini instructions."""
+    """Build strictly role-based or explicitly resume-based Gemini instructions calibrated to difficulty."""
     is_resume_based = (interview_source or "role_based").lower() == "resume_based"
+    difficulty_block = _build_difficulty_guidance(difficulty)
+    lvl = (difficulty or "mid").lower()
+    interviewer_persona = (
+        "friendly, encouraging interviewer"
+        if lvl == "entry"
+        else "experienced interviewer"
+        if lvl == "mid"
+        else "senior interviewer"
+    )
+
     resume_block = ""
     if is_resume_based:
         clean_skills = [str(s).strip() for s in (skills or []) if str(s).strip()][:20]
@@ -60,8 +100,9 @@ def _build_type_prompt_guidance(
 
     if itype == "hr":
         return (
-            f"You are an experienced People Partner / HR interviewer conducting a conversational HR round "
+            f"You are a warm People Partner / HR interviewer conducting a conversational HR round "
             f"at '{difficulty}' level for '{domain}'.\n"
+            f"{difficulty_block}"
             f"{resume_block}"
             "STRICT RULES:\n"
             "- Generate ONLY conversational HR questions focused on PERSONALITY & WORKPLACE ETHICS: integrity under pressure, "
@@ -73,25 +114,32 @@ def _build_type_prompt_guidance(
 
     if itype == "behavioral":
         return (
-            f"You are an engineering leadership & ethics interviewer conducting a conversational behavioral (STAR) round "
+            f"You are a {interviewer_persona} conducting a conversational behavioral (STAR) round "
             f"at '{difficulty}' level for '{domain}'.\n"
+            f"{difficulty_block}"
             f"{resume_block}"
             "STRICT RULES:\n"
             "- Generate ONLY situational and past-experience behavioral questions (STAR) designed to evaluate PERSONALITY, "
             "ETHICAL INTEGRITY, empathy, owning mistakes honestly, standing up for fairness/privacy, crediting teammates, and composure.\n"
+            "- For entry level, phrase scenarios around college projects, internships, hackathons, or team assignments.\n"
             "- Do NOT ask technical trivia, framework syntax, AI/ML, or system-design theory questions.\n"
             f"Generate exactly {num_questions} conversational behavioral prompts as a JSON array of objects:\n"
             '{"question": string, "category": string, "difficulty": string, "expected_keywords": array of 3-5 short personality/ethics/STAR themes, "tips": string}'
         )
 
     if itype == "aptitude":
+        apt_rule = (
+            "- For entry level, ask straightforward logic, basic probability, simple time-complexity (O(n) vs O(log n)), and clean step-by-step reasoning puzzles solvable mentally in 1–2 minutes.\n"
+            if lvl == "entry"
+            else "- Generate ONLY quantitative reasoning, probability/estimation puzzles, algorithmic complexity deduction, root-cause logical elimination, and structured analytical brainteasers.\n"
+        )
         return (
             f"You are an analytical assessment designer creating a question-based Aptitude & Logical Reasoning test "
             f"at '{difficulty}' level for '{domain}'.\n"
+            f"{difficulty_block}"
             f"{resume_block}"
             "STRICT RULES:\n"
-            "- Generate ONLY quantitative reasoning, probability/estimation puzzles, algorithmic complexity deduction, "
-            "root-cause logical elimination, and structured analytical brainteasers.\n"
+            f"{apt_rule}"
             "- Do NOT ask HR/culture-fit questions or framework-specific API trivia.\n"
             f"Generate exactly {num_questions} concise aptitude problems as a JSON array of objects:\n"
             '{"question": string, "category": string, "difficulty": string, "expected_keywords": array of 3-5 key reasoning steps/concepts, "tips": string}'
@@ -104,8 +152,9 @@ def _build_type_prompt_guidance(
             else f"- Only include AI/ML, Computer Vision, RAG, NLP, or LLM topics if '{domain}' explicitly requests them.\n"
         )
         return (
-            f"You are an expert interviewer designing a balanced comprehensive assessment at '{difficulty}' difficulty "
+            f"You are a {interviewer_persona} designing a balanced comprehensive assessment at '{difficulty}' difficulty "
             f"for '{domain}'.\n"
+            f"{difficulty_block}"
             f"{resume_block}"
             f"{scope_rule}"
             f"Generate exactly {num_questions} questions mixing technical engineering, behavioral STAR, HR alignment, and analytical reasoning.\n"
@@ -113,29 +162,35 @@ def _build_type_prompt_guidance(
         )
 
     # Default: technical
+    tech_focus = (
+        f"- Generate foundational concepts, basic practical coding/usage, simple debugging, and clear explanation questions core to '{domain}'.\n"
+        if lvl == "entry"
+        else f"- Generate hands-on technical engineering, debugging, API/data modeling, and performance questions core to '{domain}'.\n"
+    )
     if is_resume_based:
         return (
-            f"You are a senior technical interviewer designing a RESUME-BASED '{difficulty}' technical assessment "
+            f"You are a {interviewer_persona} designing a RESUME-BASED '{difficulty}' technical assessment "
             f"for '{domain}'.\n"
+            f"{difficulty_block}"
             f"{resume_block}"
             "STRICT RULES:\n"
-            "- Generate hands-on technical engineering, architecture, debugging, and trade-off questions directly grounded "
-            "in the candidate's resume skills, technologies, and experience listed above.\n"
-            "- Reference concrete technologies and experience areas from the resume rather than unrelated topics.\n"
+            f"{tech_focus}"
+            "- Anchor questions directly in the candidate's listed resume skills, technologies, and projects.\n"
             "- Do NOT ask generic HR motivation questions.\n"
-            f"Generate exactly {num_questions} technical questions as a JSON array of objects:\n"
-            '{"question": string, "category": string, "difficulty": string, "expected_keywords": array of 4-6 short technical concepts, "tips": string}'
+            f"Generate exactly {num_questions} concise technical questions as a JSON array of objects:\n"
+            '{"question": string, "category": string, "difficulty": string, "expected_keywords": array of 3-5 short technical concepts, "tips": string}'
         )
 
     return (
-        f"You are a senior technical interviewer designing a question-based '{difficulty}' technical assessment "
+        f"You are a {interviewer_persona} designing a question-based '{difficulty}' technical assessment "
         f"strictly for the role '{domain}'.\n"
+        f"{difficulty_block}"
         "STRICT RULES:\n"
-        f"- Generate ONLY hands-on technical engineering, architecture, debugging, API/data modeling, and scalability questions core to '{domain}'.\n"
+        f"{tech_focus}"
         f"- Do NOT ask AI/ML, Computer Vision, RAG, NLP, LLM, or Data Science questions unless '{domain}' itself explicitly asks for AI, ML, NLP, Computer Vision, or Data Science.\n"
         "- Do NOT ask generic HR motivation questions.\n"
-        f"Generate exactly {num_questions} technical questions as a JSON array of objects:\n"
-        '{"question": string, "category": string, "difficulty": string, "expected_keywords": array of 4-6 short technical concepts, "tips": string}'
+        f"Generate exactly {num_questions} concise technical questions as a JSON array of objects:\n"
+        '{"question": string, "category": string, "difficulty": string, "expected_keywords": array of 3-5 short technical concepts, "tips": string}'
     )
 
 
