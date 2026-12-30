@@ -169,120 +169,161 @@ export default function ResumeManager() {
           </div>
 
           {/* Extracted Details View */}
-          {selectedResume && (
-            <div className="lg:col-span-2 space-y-6">
-              {/* Summary card */}
-              <div className="card space-y-4">
-                <div className="flex items-center justify-between gap-2 border-b pb-3">
-                  <div className="text-primary-700 font-semibold text-lg">
-                    Summary
-                  </div>
-                  <button
-                    onClick={() => handleReparse(selectedResume.id)}
-                    disabled={reparsingId === selectedResume.id}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-50 transition"
-                    title="Re-run parser on uploaded file"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${reparsingId === selectedResume.id ? 'animate-spin' : ''}`} />
-                    {reparsingId === selectedResume.id ? 'Re-analyzing...' : 'Re-analyze'}
-                  </button>
-                </div>
-                <p className="text-sm text-gray-700 leading-relaxed bg-[#fff9f4] p-4 rounded-xl border border-orange-100">
-                  {selectedResume.summary || 'Summary could not be determined.'}
-                </p>
-              </div>
+          {selectedResume && (() => {
+            const techSet = new Set(selectedResume.technologies.map((t) => t.toLowerCase()));
+            const coreSkills = selectedResume.technologies.length > 0
+              ? selectedResume.skills.filter((s) => !techSet.has(s.toLowerCase()))
+              : selectedResume.skills;
+            const totalUniqueSkills = selectedResume.technologies.length + coreSkills.length;
 
-              {/* Skills and Tech Stack */}
-              <div className="card space-y-4">
-                <div className="flex items-center gap-2 text-gray-900 font-bold text-lg border-b pb-3">
-                  <Code className="h-5 w-5 text-purple-600" />
-                  Skills ({selectedResume.skills.length})
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {selectedResume.skills.map((skill, i) => (
-                    <span key={i} className="badge-blue text-xs px-3 py-1 font-medium">
-                      {skill}
-                    </span>
-                  ))}
-                </div>
-
-                {selectedResume.technologies.length > 0 && (
-                  <div className="pt-3 border-t">
-                    <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
-                      Frameworks
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {selectedResume.technologies.map((tech, i) => (
-                        <span key={i} className="badge-purple text-xs px-2.5 py-1">
-                          {tech}
-                        </span>
-                      ))}
+            return (
+              <div className="lg:col-span-2 space-y-5">
+                {/* Header & Executive Summary */}
+                <div className="card space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div className="min-w-0">
+                      <h2 className="text-base font-bold text-slate-900 truncate">{selectedResume.filename}</h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {selectedResume.experience_years > 0
+                          ? `${selectedResume.experience_years} yrs experience`
+                          : 'Entry level'}
+                        {' · '}
+                        {new Date(selectedResume.uploaded_at).toLocaleDateString()}
+                      </p>
                     </div>
+                    <button
+                      onClick={() => handleReparse(selectedResume.id)}
+                      disabled={reparsingId === selectedResume.id}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition"
+                      title="Re-run parser on uploaded file"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${reparsingId === selectedResume.id ? 'animate-spin' : ''}`} />
+                      {reparsingId === selectedResume.id ? 'Re-analyzing...' : 'Re-analyze'}
+                    </button>
                   </div>
-                )}
-              </div>
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Summary</p>
+                    <p className="text-sm text-slate-700 leading-relaxed">
+                      {selectedResume.summary || 'No summary extracted.'}
+                    </p>
+                  </div>
+                </div>
 
-              {/* Experience and Education breakdown */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="card space-y-3">
-                  <div className="flex items-center gap-2 text-gray-900 font-bold border-b pb-2">
-                    <Briefcase className="h-4 w-4 text-emerald-600" />
-                    Experience
-                  </div>
-                  <div>
-                    <span className="text-2xl font-extrabold text-emerald-600">
-                      {selectedResume.experience_years}
-                    </span>
-                    <span className="text-sm text-gray-500 ml-1.5 font-medium">yrs</span>
+                {/* Deduplicated Tech Stack & Core Skills */}
+                <div className="card space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <div className="flex items-center gap-2 text-slate-900 font-bold text-base">
+                      <Code className="h-4 w-4 text-[#ff6b00]" />
+                      Skills &amp; Stack
+                    </div>
+                    <span className="text-xs font-semibold text-slate-400">{totalUniqueSkills} extracted</span>
                   </div>
 
-                  {selectedResume.experience_details.length > 0 ? (
-                    <ul className="space-y-2 pt-2">
-                      {selectedResume.experience_details.map((d, i) => (
-                        <li key={i} className="text-xs text-gray-600">
-                          <div>
-                            <span className="font-semibold text-gray-800">{d.role}</span>
-                            {d.company && <span className="text-gray-600"> • {d.company}</span>}
-                            {d.duration && <span className="block text-[11px] text-gray-400">{d.duration}</span>}
-                            {d.highlights && d.highlights.length > 0 && (
-                              <ul className="mt-1 space-y-0.5 text-[11px] text-gray-500 list-disc list-inside">
-                                {d.highlights.map((h, hi) => (
-                                  <li key={hi}>{h}</li>
-                                ))}
-                              </ul>
-                            )}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-xs text-gray-400">Entry level / general experience detected.</p>
+                  {selectedResume.technologies.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        Technologies
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {selectedResume.technologies.map((tech, i) => (
+                          <span key={i} className="badge-blue text-xs px-2.5 py-1 font-medium">
+                            {tech}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {coreSkills.length > 0 && (
+                    <div className={selectedResume.technologies.length > 0 ? 'pt-3 border-t border-slate-100 space-y-2' : 'space-y-2'}>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        Core Competencies
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {coreSkills.map((skill, i) => (
+                          <span key={i} className="badge-gray text-xs px-2.5 py-1 font-medium">
+                            {skill}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
 
-                <div className="card space-y-3">
-                  <div className="flex items-center gap-2 text-gray-900 font-bold border-b pb-2">
-                    <GraduationCap className="h-4 w-4 text-violet-600" />
-                    Education
+                {/* Experience */}
+                <div className="card space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <div className="flex items-center gap-2 text-slate-900 font-bold text-base">
+                      <Briefcase className="h-4 w-4 text-emerald-600" />
+                      Experience
+                    </div>
+                    <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                      {selectedResume.experience_years} yrs
+                    </span>
                   </div>
-                  {selectedResume.education.length > 0 ? (
-                    <div className="space-y-2">
-                      {selectedResume.education.map((edu, i) => (
-                        <div key={i} className="p-2.5 bg-gray-50 rounded-lg border border-gray-100">
-                          <p className="text-xs font-bold text-gray-800">{edu.degree}</p>
-                          <p className="text-xs text-gray-600">{edu.field}</p>
-                          {edu.institution && <p className="text-[11px] text-gray-500 mt-0.5">{edu.institution}</p>}
-                          {edu.year && <p className="text-[11px] text-gray-400 mt-0.5">Year: {edu.year}</p>}
+
+                  {selectedResume.experience_details.length > 0 ? (
+                    <div className="divide-y divide-slate-100">
+                      {selectedResume.experience_details.map((d, i) => (
+                        <div key={i} className="py-3 first:pt-0 last:pb-0 space-y-1.5">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <p className="text-sm font-bold text-slate-900">{d.role}</p>
+                              {d.company && <p className="text-xs font-medium text-slate-500">{d.company}</p>}
+                            </div>
+                            {d.duration && (
+                              <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full whitespace-nowrap">
+                                {d.duration}
+                              </span>
+                            )}
+                          </div>
+                          {d.highlights && d.highlights.length > 0 && (
+                            <ul className="space-y-1 text-xs text-slate-600 list-disc pl-4">
+                              {d.highlights.map((h, hi) => (
+                                <li key={hi} className="leading-snug">{h}</li>
+                              ))}
+                            </ul>
+                          )}
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-xs text-gray-400">No specific higher education degrees identified.</p>
+                    <p className="text-xs text-slate-400">No formal work experience listed.</p>
+                  )}
+                </div>
+
+                {/* Education */}
+                <div className="card space-y-3">
+                  <div className="flex items-center gap-2 text-slate-900 font-bold text-base border-b border-slate-100 pb-3">
+                    <GraduationCap className="h-4 w-4 text-violet-600" />
+                    Education
+                  </div>
+                  {selectedResume.education.length > 0 ? (
+                    <div className="divide-y divide-slate-100">
+                      {selectedResume.education.map((edu, i) => (
+                        <div key={i} className="py-2.5 first:pt-0 last:pb-0 flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-bold text-slate-900">
+                              {edu.degree}
+                              {edu.field && edu.field !== 'General Studies' ? ` — ${edu.field}` : ''}
+                            </p>
+                            {edu.institution && <p className="text-xs text-slate-500 mt-0.5">{edu.institution}</p>}
+                          </div>
+                          {edu.year && (
+                            <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full whitespace-nowrap">
+                              {edu.year}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400">No formal education entries identified.</p>
                   )}
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
     </div>

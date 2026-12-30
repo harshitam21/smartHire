@@ -678,18 +678,58 @@ def generate_summary(
     return f"Candidate with technical skills in {primary_skills}.{edu_desc}".strip()
 
 
+_PLACEHOLDER_STRINGS = {"", "null", "none", "n/a", "na", "not specified", "not provided", "unknown", "-"}
+_SOFT_FILLER_SKILLS = {
+    "hardworking", "hard working", "fast learner", "quick learner", "self starter",
+    "self-starter", "team player", "detail oriented", "detail-oriented", "motivated",
+    "passionate", "dynamic", "adaptable", "flexible", "multitasking", "ms office",
+    "ms word", "microsoft word", "powerpoint", "ms powerpoint",
+}
+
+
+def _clean_opt_str(value: Any, max_len: int = 120) -> Optional[str]:
+    if value is None:
+        return None
+    text = re.sub(r"\s+", " ", str(value)).strip(" \t\r\n,;|•-–—")
+    if not text or text.lower() in _PLACEHOLDER_STRINGS:
+        return None
+    return text[:max_len].strip()
+
+
+def _clean_bullet(text: str, max_chars: int = 120) -> str:
+    cleaned = re.sub(r"^[\s•·▪▸\-*]+", "", str(text or "")).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    if len(cleaned) > max_chars:
+        cleaned = cleaned[:max_chars].rsplit(" ", 1)[0].rstrip(" ,;:-–—") + "…"
+    return cleaned
+
+
+def _clean_summary(text: str, max_chars: int = 280) -> str:
+    cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not cleaned:
+        return ""
+    # Trim to at most 2 crisp sentences
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if s.strip()]
+    if len(sentences) > 2:
+        cleaned = " ".join(sentences[:2])
+    if len(cleaned) > max_chars:
+        cleaned = cleaned[:max_chars].rsplit(" ", 1)[0].rstrip(" ,;:") + "."
+    return cleaned
+
+
 def _llm_extraction_prompt(raw_text: str) -> str:
     excerpt = raw_text[:14000]
     base = (
-        "Extract structured candidate profile data strictly from the resume provided. "
-        "Do not fabricate skills, companies, dates, degrees, or achievements.\n\n"
-        "Return a single JSON object with keys:\n"
-        '- "skills": array of distinct technical and domain skills clearly supported by the resume (avoid generic prose clauses)\n'
-        '- "technologies": array of concrete programming languages, frameworks, databases, cloud, DevOps, and AI/ML tools\n'
-        '- "experience_years": number (total non-overlapping work/internship experience in years; exclude education years)\n'
-        '- "experience_details": array of objects {"role": string, "company": string|null, "duration": string|null, "highlights": array of up to 3 concise impact bullets}\n'
-        '- "education": array of objects {"degree": string, "field": string, "institution": string|null, "year": string|null}\n'
-        '- "summary": concise 2-sentence factual candidate summary grounded strictly in the resume\n'
+        "You are a senior technical recruiter. Extract clear, concise, professional candidate data "
+        "strictly from the resume below. Do NOT fabricate facts, skills, companies, dates, or degrees. "
+        "Eliminate buzzword fluff (e.g. 'passionate', 'results-driven', 'hardworking', 'seeking opportunity').\n\n"
+        "Return ONLY a valid JSON object with these exact keys:\n"
+        '- "summary": 1-2 crisp factual sentences (max 35 words total) stating role/level, core engineering focus, and strongest verifiable credential or education. No skill-list dumping or filler.\n'
+        '- "technologies": up to 18 concrete programming languages, frameworks, libraries, databases, cloud/DevOps tools, and AI/ML frameworks in standard casing (e.g. React, FastAPI, PostgreSQL, Docker). No soft skills.\n'
+        '- "skills": up to 20 distinct skills combining core technical stack plus key domain competencies (e.g. System Design, REST APIs, Time-Series Forecasting). Exclude generic filler like "Hardworking", "Fast Learner", "Team Player", "MS Word".\n'
+        '- "experience_years": number — total non-overlapping work/internship experience in years (rounded to 1 decimal; 0.0 if none). Exclude education years.\n'
+        '- "experience_details": up to 5 most recent roles in reverse-chronological order, each {"role": concise title, "company": clean org name or null, "duration": "Mon YYYY – Mon YYYY" or "Mon YYYY – Present" or null, "highlights": up to 2 punchy action-verb bullets (max 14 words each, concrete impact/tech)}.\n'
+        '- "education": up to 3 entries, each {"degree": standard abbreviation (e.g. "B.Tech", "M.Tech", "B.Sc", "MCA"), "field": concise major, "institution": clean name or null, "year": "YYYY" or "YYYY – Present" or null}.\n'
     )
     return f"{base}\nRESUME TEXT:\n{excerpt}" if raw_text.strip() else base
 
@@ -774,7 +814,7 @@ def _parse_resume_with_groq(raw_text: str) -> Optional[Dict[str, Any]]:
 
 
 def _normalize_gemini_result(parsed: Dict[str, Any], fallback: Dict[str, Any]) -> Dict[str, Any]:
-    """Validate and merge LLM extraction output with deterministic normalization."""
+    """Validate, deduplicate, and tighten LLM extraction output into concise professional structure."""
     raw_skills = parsed.get("skills")
     skills_pool: List[str] = []
     if isinstance(raw_skills, list):
@@ -784,71 +824,116 @@ def _normalize_gemini_result(parsed: Dict[str, Any], fallback: Dict[str, Any]) -
     seen_skills: Dict[str, str] = {}
     for s in skills_pool:
         canon = _canonicalize_skill(s)
-        if canon and len(canon) <= 40:
-            seen_skills.setdefault(canon.lower(), canon)
-    skills = list(seen_skills.values())
+        if not canon or len(canon) > 36:
+            continue
+        low = canon.lower()
+        if low in _PLACEHOLDER_STRINGS or low in _SOFT_FILLER_SKILLS:
+            continue
+        seen_skills.setdefault(low, canon)
+    skills = list(seen_skills.values())[:20]
 
     raw_techs = parsed.get("technologies")
     tech_pool: List[str] = []
     if isinstance(raw_techs, list):
         tech_pool.extend(_canonicalize_skill(str(t)) for t in raw_techs if t)
     tech_pool.extend(extract_technologies(skills))
-    technologies = list(
-        {
-            t.lower(): t
-            for t in tech_pool
-            if t and t.lower() not in NON_TECH_SKILLS_LOWER
-        }.values()
-    )
+    seen_techs: Dict[str, str] = {}
+    for t in tech_pool:
+        if not t or len(t) > 32:
+            continue
+        low = t.lower()
+        if low in _PLACEHOLDER_STRINGS or low in NON_TECH_SKILLS_LOWER or low in _SOFT_FILLER_SKILLS:
+            continue
+        seen_techs.setdefault(low, t)
+    technologies = list(seen_techs.values())[:18]
 
-    try:
-        llm_years = float(parsed.get("experience_years", fallback["experience_years"]) or 0.0)
-        # Honor explicit experience claims & current-year "Present" spans from deterministic parser
-        exp_years = max(round(max(0.0, min(45.0, llm_years)), 1), fallback["experience_years"])
-    except (TypeError, ValueError):
-        exp_years = fallback["experience_years"]
+    # Trust valid LLM duration estimate first; only fall back to deterministic regex when missing/invalid
+    exp_years = fallback["experience_years"]
+    raw_years = parsed.get("experience_years")
+    if raw_years is not None and str(raw_years).strip() != "":
+        try:
+            llm_years = float(raw_years)
+            if 0.0 <= llm_years <= 45.0:
+                exp_years = round(llm_years, 1)
+        except (TypeError, ValueError):
+            pass
 
     exp_details: List[Dict[str, Any]] = []
+    seen_roles = set()
     if isinstance(parsed.get("experience_details"), list):
         for item in parsed["experience_details"]:
-            if isinstance(item, dict) and item.get("role"):
-                entry: Dict[str, Any] = {"role": str(item["role"]).strip()}
-                if item.get("company"):
-                    entry["company"] = str(item["company"]).strip()
-                if item.get("duration"):
-                    entry["duration"] = str(item["duration"]).strip()
-                if isinstance(item.get("highlights"), list):
-                    hl = [str(h).strip() for h in item["highlights"] if str(h).strip()][:3]
-                    if hl:
-                        entry["highlights"] = hl
-                exp_details.append(entry)
+            if not isinstance(item, dict):
+                continue
+            role = _clean_opt_str(item.get("role"), max_len=80)
+            if not role:
+                continue
+            company = _clean_opt_str(item.get("company"), max_len=90)
+            duration = _clean_opt_str(item.get("duration"), max_len=40)
+            dedupe_key = (role.lower(), (company or "").lower())
+            if dedupe_key in seen_roles:
+                continue
+            seen_roles.add(dedupe_key)
+
+            entry: Dict[str, Any] = {"role": role}
+            if company:
+                entry["company"] = company
+            if duration:
+                entry["duration"] = duration
+            if isinstance(item.get("highlights"), list):
+                hl = []
+                for h in item["highlights"]:
+                    cleaned_h = _clean_bullet(h, max_chars=120)
+                    if cleaned_h and cleaned_h not in hl:
+                        hl.append(cleaned_h)
+                    if len(hl) >= 2:
+                        break
+                if hl:
+                    entry["highlights"] = hl
+            exp_details.append(entry)
+            if len(exp_details) >= 5:
+                break
     if not exp_details:
-        exp_details = fallback["experience_details"]
+        exp_details = fallback["experience_details"][:5]
 
     education: List[Dict[str, Any]] = []
+    seen_edu = set()
     if isinstance(parsed.get("education"), list):
         for item in parsed["education"]:
-            if isinstance(item, dict) and (item.get("degree") or item.get("field")):
-                edu: Dict[str, Any] = {
-                    "degree": str(item.get("degree") or "Degree").strip(),
-                    "field": str(item.get("field") or "Computer Science & Engineering").strip(),
-                    "year": str(item["year"]).strip() if item.get("year") else None,
-                }
-                if item.get("institution"):
-                    edu["institution"] = str(item["institution"]).strip()
-                education.append(edu)
-    if not education:
-        education = fallback["education"]
+            if not isinstance(item, dict):
+                continue
+            degree = _clean_opt_str(item.get("degree"), max_len=60)
+            field = _clean_opt_str(item.get("field"), max_len=80)
+            if not degree and not field:
+                continue
+            institution = _clean_opt_str(item.get("institution"), max_len=100)
+            year = _clean_opt_str(item.get("year"), max_len=30)
+            edu_key = ((degree or "").lower(), (field or "").lower(), (institution or "").lower())
+            if edu_key in seen_edu:
+                continue
+            seen_edu.add(edu_key)
 
-    summary = str(parsed.get("summary") or "").strip() or fallback["summary"]
+            edu: Dict[str, Any] = {
+                "degree": degree or "Degree",
+                "field": field or "General Studies",
+                "year": year,
+            }
+            if institution:
+                edu["institution"] = institution
+            education.append(edu)
+            if len(education) >= 3:
+                break
+    if not education:
+        education = fallback["education"][:3]
+
+    summary = _clean_summary(parsed.get("summary") or "") or _clean_summary(fallback["summary"])
 
     return {
         "raw_text": fallback["raw_text"],
         "skills": skills,
         "technologies": technologies,
         "experience_years": exp_years,
-        "experience_details": exp_details[:8],
-        "education": education[:4],
+        "experience_details": exp_details,
+        "education": education,
         "summary": summary,
     }
 
