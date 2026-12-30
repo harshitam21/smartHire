@@ -32,15 +32,16 @@ def get_interview_mode(interview_type: str) -> str:
 
 
 def _build_difficulty_guidance(difficulty: str) -> str:
-    """Return strict scope, complexity, and phrasing constraints for the target level."""
+    """Return balanced scope, complexity, and phrasing constraints for the target level."""
     lvl = (difficulty or "mid").lower()
     if lvl == "entry":
         return (
-            "DIFFICULTY CALIBRATION — ENTRY / FRESHER LEVEL (STRICT):\n"
-            "- Ask approachable, fundamental questions suitable for a student, intern, or 0–1 yr fresher.\n"
-            "- Keep each question SHORT and DIRECT: 1 concise sentence (under ~25 words), ONE concept per question — NO multi-part mega-questions.\n"
-            "- Focus on core basics, simple practical usage, everyday debugging, and straightforward explanations.\n"
-            "- NEVER ask distributed system design, sharding, high-throughput pipelines, consensus algorithms, Kafka/Kubernetes internals, or senior architecture trade-offs.\n"
+            "DIFFICULTY CALIBRATION — ENTRY / JUNIOR LEVEL (BALANCED):\n"
+            "- Target a realistic new-grad / 0–1 yr junior engineer interview — neither trivial textbook definitions nor senior system-design marathons.\n"
+            "- Avoid bare 'What is X?' recall questions; instead ask practical 'how / why / when / compare / debug' questions tied to a small-to-medium app, API, query, or project.\n"
+            "- Keep each question clear and answerable in 1–2 concise sentences (~20–38 words) focusing on one core scenario or comparison.\n"
+            "- Appropriate scope: core fundamentals applied in practice, data structures & complexity basics, clean REST/DB modeling, simple bug diagnosis, testing, and explaining real trade-offs at single-service scale.\n"
+            "- Avoid: multi-region distributed consensus, sharding clusters, Kafka/Kubernetes internals, or 4-part mega-prompts.\n"
         )
     if lvl == "senior":
         return (
