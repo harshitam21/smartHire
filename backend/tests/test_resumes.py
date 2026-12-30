@@ -162,3 +162,39 @@ def test_mm_yyyy_comma_company_parenthesized_skills_and_multiline_edu():
     assert parsed["education"][0]["institution"] == "Vivekananda Institute of Professional Studies"
 
 
+def test_no_cdac_c_false_positive_or_prose_skill_bleed():
+    """Verify 'C-DAC' never extracts 'C', prose adjectives aren't skills, and LLM output isn't polluted."""
+    from app.services.resume_parser import _fallback_parse_resume, _normalize_gemini_result
+
+    text = (
+        "TECHNICAL SKILLS\n"
+        "Languages & Frameworks: Python, FastAPI, React, PyTorch\n"
+        "Fabric Classification (floral, striped, plaid imagery)\n"
+        "EXPERIENCE\n"
+        "Web Developer Intern, Centre for Development of Advanced Computing (C-DAC), Noida   07/2026 – 09/2026\n"
+        "• Built dashboards with React.\n"
+    )
+    fallback = _fallback_parse_resume(text)
+    assert "C" not in fallback["skills"]
+    assert "C" not in fallback["technologies"]
+    for noise in ("floral", "striped", "plaid", "imagery"):
+        assert noise not in [s.lower() for s in fallback["skills"]]
+
+    clean_llm = {
+        "skills": ["Python", "FastAPI", "React", "PyTorch", "Computer Vision", "RAG", "floral"],
+        "technologies": ["Python", "FastAPI", "React", "PyTorch", "Computer Vision", "Machine Learning"],
+        "experience_years": 0.2,
+        "experience_details": [],
+        "education": [],
+        "summary": "Backend and AI intern building React and FastAPI systems.",
+    }
+    normalized = _normalize_gemini_result(clean_llm, fallback)
+    assert "C" not in normalized["skills"]
+    assert "floral" not in [s.lower() for s in normalized["skills"]]
+    # Concepts belong in Core Competencies (skills), not Technologies
+    assert "Computer Vision" not in normalized["technologies"]
+    assert "Machine Learning" not in normalized["technologies"]
+    assert "Computer Vision" in normalized["skills"]
+    assert "PyTorch" in normalized["technologies"]
+
+

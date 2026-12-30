@@ -45,13 +45,13 @@ SKILL_CATALOG: Dict[str, List[str]] = {
         "Serverless", "Kafka", "RabbitMQ", "Celery", "Prometheus", "Grafana",
     ],
     "AI & Data": [
-        "Machine Learning", "Deep Learning", "PyTorch", "TensorFlow", "Scikit-Learn",
-        "NLP", "Computer Vision", "OpenCV", "MediaPipe", "Pandas", "NumPy",
+        "PyTorch", "TensorFlow", "Scikit-Learn", "OpenCV", "MediaPipe", "Pandas", "NumPy",
         "XGBoost", "LightGBM", "ARIMA", "LSTM", "GRU", "Hugging Face",
-        "LLM", "LangChain", "LangGraph", "Prompt Engineering", "Whisper", "RAG",
-        "Data Analysis", "Time-Series Forecasting", "Power BI", "Tableau", "PySpark",
+        "LangChain", "LangGraph", "Whisper", "PySpark", "Power BI", "Tableau",
     ],
     "Engineering & Practices": [
+        "Machine Learning", "Deep Learning", "NLP", "Computer Vision", "LLM", "RAG",
+        "Prompt Engineering", "Data Analysis", "Time-Series Forecasting",
         "Problem Solving", "System Design", "Agile", "Scrum", "Git",
         "Object-Oriented Programming", "Unit Testing", "Playwright", "Pytest", "Jest", "Vitest",
         "JWT", "OAuth", "Leadership", "Team Collaboration", "Communication", "Time Management",
@@ -341,8 +341,17 @@ def extract_skills(text: str, skills_section: str = "") -> List[str]:
                 if cand.lower() in STOP_SKILL_TOKENS:
                     continue
                 is_known = cand.lower() in CANONICAL_BY_LOWER
-                is_concise_tech = len(words) <= 2 and cand[0].isalpha()
-                if (is_known or is_concise_tech) and cand.lower() not in seen_lower:
+                is_likely_tech = (
+                    len(words) <= 2
+                    and cand[0].isalpha()
+                    and (
+                        any(ch in cand for ch in (".", "+", "#", "/"))
+                        or (cand.isupper() and len(cand) >= 2)
+                        or (len(words) == 1 and any(ch.isupper() for ch in cand[1:]))
+                        or all(w[0].isupper() for w in words if w)
+                    )
+                )
+                if (is_known or is_likely_tech) and cand.lower() not in seen_lower:
                     seen_lower.add(cand.lower())
                     candidates.append((pos, cand))
                     pos += 1
@@ -351,7 +360,10 @@ def extract_skills(text: str, skills_section: str = "") -> List[str]:
     full_hits: List[Tuple[int, str]] = []
     for skill in KNOWN_SKILLS:
         if skill == "C":
-            pattern = r"(?<![a-zA-Z0-9+#])c(?![a-zA-Z0-9+#.])"
+            # Avoid matching 'C' inside hyphenated org names like 'C-DAC' or slashes like 'C/O'
+            pattern = r"(?<![a-zA-Z0-9+#\-/])c(?![a-zA-Z0-9+#.\-/])"
+        elif skill == "R":
+            pattern = r"(?<![a-zA-Z0-9+#\-/])r(?![a-zA-Z0-9+#.\-/])"
         else:
             pattern = r"(?<![a-zA-Z0-9])" + re.escape(skill.lower()) + r"(?![a-zA-Z0-9])"
         m = re.search(pattern, text_lower)
@@ -814,38 +826,43 @@ def _parse_resume_with_groq(raw_text: str) -> Optional[Dict[str, Any]]:
 
 
 def _normalize_gemini_result(parsed: Dict[str, Any], fallback: Dict[str, Any]) -> Dict[str, Any]:
-    """Validate, deduplicate, and tighten LLM extraction output into concise professional structure."""
+    """Validate, deduplicate, and tighten LLM extraction output without polluting it with noisy regex hits."""
     raw_skills = parsed.get("skills")
-    skills_pool: List[str] = []
-    if isinstance(raw_skills, list):
-        skills_pool.extend(str(s) for s in raw_skills if s)
-    skills_pool.extend(fallback["skills"])
+    llm_skills = [str(s) for s in raw_skills if s] if isinstance(raw_skills, list) else []
+    raw_techs = parsed.get("technologies")
+    llm_techs = [str(t) for t in raw_techs if t] if isinstance(raw_techs, list) else []
 
+    # Trust the LLM's clean extraction directly; only fall back to regex list if LLM returned nothing
+    tech_source = llm_techs if llm_techs else extract_technologies(fallback["skills"])
+    seen_techs: Dict[str, str] = {}
+    for t in tech_source:
+        canon = _canonicalize_skill(t)
+        if not canon or len(canon) > 32:
+            continue
+        low = canon.lower()
+        if low in _PLACEHOLDER_STRINGS or low in NON_TECH_SKILLS_LOWER or low in _SOFT_FILLER_SKILLS:
+            continue
+        if len(canon.split()) == 1 and canon.islower() and low not in CANONICAL_BY_LOWER and not any(ch in canon for ch in (".", "-", "_", "+", "#")):
+            continue
+        seen_techs.setdefault(low, canon)
+    technologies = list(seen_techs.values())[:18]
+
+    skills_source = llm_skills if llm_skills else fallback["skills"]
     seen_skills: Dict[str, str] = {}
-    for s in skills_pool:
+    for t in technologies:
+        seen_skills.setdefault(t.lower(), t)
+    for s in skills_source:
         canon = _canonicalize_skill(s)
         if not canon or len(canon) > 36:
             continue
         low = canon.lower()
         if low in _PLACEHOLDER_STRINGS or low in _SOFT_FILLER_SKILLS:
             continue
+        # Drop stray single lowercase prose words (e.g. 'floral', 'striped', 'plaid', 'imagery')
+        if len(canon.split()) == 1 and canon.islower() and low not in CANONICAL_BY_LOWER and not any(ch in canon for ch in (".", "-", "_", "+", "#")):
+            continue
         seen_skills.setdefault(low, canon)
     skills = list(seen_skills.values())[:20]
-
-    raw_techs = parsed.get("technologies")
-    tech_pool: List[str] = []
-    if isinstance(raw_techs, list):
-        tech_pool.extend(_canonicalize_skill(str(t)) for t in raw_techs if t)
-    tech_pool.extend(extract_technologies(skills))
-    seen_techs: Dict[str, str] = {}
-    for t in tech_pool:
-        if not t or len(t) > 32:
-            continue
-        low = t.lower()
-        if low in _PLACEHOLDER_STRINGS or low in NON_TECH_SKILLS_LOWER or low in _SOFT_FILLER_SKILLS:
-            continue
-        seen_techs.setdefault(low, t)
-    technologies = list(seen_techs.values())[:18]
 
     # Trust valid LLM duration estimate first; only fall back to deterministic regex when missing/invalid
     exp_years = fallback["experience_years"]
