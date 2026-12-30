@@ -11,7 +11,10 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_password_hash, verify_password, create_access_token
 from app.models.user import User, UserRole
-from app.schemas.user import UserCreate, UserLogin, UserOut, Token, OAuth2LoginRequest, GoogleAuthRequest
+from app.schemas.user import (
+    UserCreate, UserLogin, UserUpdate, UserOut, Token,
+    OAuth2LoginRequest, GoogleAuthRequest, PasswordChangeRequest,
+)
 from app.api.deps import get_current_user, log_activity
 
 router = APIRouter()
@@ -269,6 +272,46 @@ def oauth2_login(oauth_in: OAuth2LoginRequest, request: Request, db: Session = D
 def get_current_user_profile(current_user: User = Depends(get_current_user)):
     """Get the current authenticated user profile."""
     return UserOut.model_validate(current_user)
+
+@router.put("/me", response_model=UserOut)
+def update_current_user_profile(
+    profile_in: UserUpdate,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Update the authenticated user's own profile details (name, phone, organization)."""
+    if profile_in.full_name is not None:
+        cleaned_name = profile_in.full_name.strip()
+        if not cleaned_name:
+            raise HTTPException(status_code=400, detail="Full name cannot be empty")
+        current_user.full_name = cleaned_name[:120]
+    if profile_in.phone is not None:
+        current_user.phone = profile_in.phone.strip()[:40] or None
+    if profile_in.organization is not None:
+        current_user.organization = profile_in.organization.strip()[:120] or None
+
+    db.commit()
+    db.refresh(current_user)
+    log_activity(db, "PROFILE_UPDATE", user_id=current_user.id, request=request)
+    return UserOut.model_validate(current_user)
+
+@router.post("/change-password")
+def change_password(
+    body: PasswordChangeRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Change the authenticated user's password after verifying current password."""
+    if not verify_password(body.current_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    if len(body.new_password or "") < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters long")
+    current_user.hashed_password = get_password_hash(body.new_password)
+    db.commit()
+    log_activity(db, "PASSWORD_CHANGE", user_id=current_user.id, request=request)
+    return {"message": "Password updated successfully"}
 
 @router.post("/logout")
 def logout(request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):

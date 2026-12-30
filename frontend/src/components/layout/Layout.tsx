@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import {
-  Brain, LayoutDashboard, FileText, Video, Users, Settings,
+  Brain, LayoutDashboard, FileText, Mic, History, BarChart3, Bell, Users, Settings,
   LogOut, Menu, X, ChevronDown
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
@@ -10,8 +10,11 @@ import clsx from 'clsx';
 
 const candidateNav = [
   { href: '/candidate/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/candidate/resume', label: 'My Resume', icon: FileText },
-  { href: '/candidate/interviews', label: 'Interviews', icon: Video },
+  { href: '/candidate/resume', label: 'Resume & Skills', icon: FileText },
+  { href: '/candidate/interviews', label: 'Mock Interview', icon: Mic },
+  { href: '/candidate/history', label: 'History', icon: History },
+  { href: '/candidate/analytics', label: 'Analytics', icon: BarChart3 },
+  { href: '/candidate/reminders', label: 'Reminders', icon: Bell },
 ];
 
 const recruiterNav = [
@@ -110,7 +113,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </div>
 
             {/* Center Horizontal Navigation */}
-            <nav className="hidden md:flex items-center gap-1.5 bg-[#f7f8fa] p-1.5 rounded-2xl border border-slate-200/70">
+            <nav className="hidden lg:flex items-center gap-1 bg-[#f7f8fa] p-1 rounded-2xl border border-slate-200/70">
               {navItems.map(({ href, label, icon: Icon }) => {
                 const isActive =
                   location.pathname === href ||
@@ -120,13 +123,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                     key={href}
                     to={href}
                     className={clsx(
-                      'flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all duration-150',
+                      'flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs xl:text-sm font-semibold whitespace-nowrap transition-all duration-150',
                       isActive
                         ? 'bg-white text-[#ff6b00] shadow-sm border border-orange-100'
                         : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
                     )}
                   >
-                    <Icon className={clsx('h-4 w-4', isActive ? 'text-[#ff6b00]' : 'text-slate-400')} />
+                    <Icon className={clsx('h-4 w-4 shrink-0', isActive ? 'text-[#ff6b00]' : 'text-slate-400')} />
                     {label}
                   </Link>
                 );
@@ -169,6 +172,16 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                         {user?.role}
                       </span>
                     </div>
+                    {user?.role === 'candidate' && (
+                      <Link
+                        to="/candidate/profile"
+                        onClick={() => setProfileOpen(false)}
+                        className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-xl transition-colors"
+                      >
+                        <Settings className="h-4 w-4 text-slate-500" />
+                        Profile &amp; Settings
+                      </Link>
+                    )}
                     <button
                       type="button"
                       onClick={handleLogout}
@@ -185,7 +198,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen((v) => !v)}
-                className="md:hidden p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
+                className="lg:hidden p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
                 aria-label="Toggle navigation"
               >
                 {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -195,7 +208,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
           {/* Mobile Topbar Drawer */}
           {mobileMenuOpen && (
-            <div className="md:hidden pb-4 pt-2 border-t border-slate-100 space-y-1.5">
+            <div className="lg:hidden pb-4 pt-2 border-t border-slate-100 space-y-1.5">
               {navItems.map(({ href, label, icon: Icon }) => {
                 const isActive = location.pathname === href;
                 return (
@@ -215,6 +228,21 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                   </Link>
                 );
               })}
+              {user?.role === 'candidate' && (
+                <Link
+                  to="/candidate/profile"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={clsx(
+                    'flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-semibold transition-colors',
+                    location.pathname === '/candidate/profile'
+                      ? 'bg-orange-50 text-[#ff6b00]'
+                      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                  )}
+                >
+                  <Settings className="h-4 w-4" />
+                  Profile &amp; Settings
+                </Link>
+              )}
             </div>
           )}
         </div>

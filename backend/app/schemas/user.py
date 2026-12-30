@@ -54,3 +54,8 @@ class GoogleAuthRequest(BaseModel):
     credential: Optional[str] = None
     access_token: Optional[str] = None
     role: Optional[UserRole] = UserRole.CANDIDATE
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str

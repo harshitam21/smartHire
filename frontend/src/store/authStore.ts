@@ -7,6 +7,7 @@ interface AuthState {
   token: string | null;
   isAuthenticated: boolean;
   setAuth: (user: User, token: string) => void;
+  setUser: (user: User) => void;
   clearAuth: () => void;
 }
 
@@ -20,6 +21,7 @@ export const useAuthStore = create<AuthState>()(
         localStorage.setItem('access_token', token);
         set({ user, token, isAuthenticated: true });
       },
+      setUser: (user) => set({ user }),
       clearAuth: () => {
         localStorage.removeItem('access_token');
         localStorage.removeItem('user');
