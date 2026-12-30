@@ -91,7 +91,6 @@ export default function InterviewRoom() {
   const proctoringEventsRef = useRef<
     { timestamp: string; elapsed: string; type: string; label: string; detail: string }[]
   >([]);
-  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const lastViolationAtRef = useRef<number>(0);
   const violationCountRef = useRef<number>(0);
   const proctoringLockedRef = useRef<boolean>(false);
@@ -701,10 +700,7 @@ export default function InterviewRoom() {
     const freqData = new Uint8Array(analyser.frequencyBinCount);
 
     const sampleInterval = setInterval(() => {
-      const ttsPlaying =
-        Boolean(ttsAudioRef.current && !ttsAudioRef.current.paused) ||
-        (typeof window !== 'undefined' && Boolean(window.speechSynthesis?.speaking));
-      if (stopped || ttsPlaying) return;
+      if (stopped) return;
       analyser.getByteTimeDomainData(timeData);
       let sumSq = 0;
       for (let i = 0; i < timeData.length; i++) {
@@ -928,38 +924,6 @@ export default function InterviewRoom() {
     };
   }, [isReviewer, session?.status]);
 
-  const stopTtsPlayback = () => {
-    if (ttsAudioRef.current) {
-      ttsAudioRef.current.pause();
-      ttsAudioRef.current = null;
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-  };
-
-  const speakText = async (text: string) => {
-    if (!text.trim()) return;
-    stopTtsPlayback();
-    try {
-      const resp = await api.post('/interviews/tts', { text }, { responseType: 'blob' });
-      const url = URL.createObjectURL(resp.data);
-      const audio = new Audio(url);
-      ttsAudioRef.current = audio;
-      audio.onended = () => {
-        URL.revokeObjectURL(url);
-        if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
-      };
-      await audio.play();
-    } catch (err: any) {
-      if (err?.name === 'NotAllowedError') {
-        setAudioPlaybackBlocked(true);
-      } else {
-        console.warn('TTS playback unavailable:', err);
-      }
-    }
-  };
-
   // LiveKit Room connection (active for all rounds: HR/Behavioral converse with follow-ups; Technical/Aptitude evaluate spoken answers)
   useEffect(() => {
     if (isReviewer || session?.status !== 'in_progress' || !micActive) return;
@@ -1094,7 +1058,6 @@ export default function InterviewRoom() {
       });
       if (data.reply) {
         setAiReply(data.reply);
-        speakText(data.reply);
       }
     } catch (err: any) {
       const detail = err?.response?.data?.detail || 'AI interviewer is unavailable right now.';
@@ -1166,10 +1129,7 @@ export default function InterviewRoom() {
     };
 
     const vadInterval = setInterval(() => {
-      const ttsPlaying =
-        Boolean(ttsAudioRef.current && !ttsAudioRef.current.paused) ||
-        (typeof window !== 'undefined' && Boolean(window.speechSynthesis?.speaking));
-      if (stopped || isVoicePausedRef.current || ttsPlaying) {
+      if (stopped || isVoicePausedRef.current) {
         voicedPolls = 0;
         if (speaking) {
           speaking = false;
@@ -1320,7 +1280,6 @@ export default function InterviewRoom() {
     responsesList = session?.responses || []
   ) => {
     const clampedIdx = Math.max(0, Math.min(idx, Math.max(0, questionsList.length - 1)));
-    stopTtsPlayback();
     setCurrentQuestionIndex(clampedIdx);
     setAnswerText(getSavedAnswerForQuestion(questionsList[clampedIdx], responsesList));
     setInterimTranscript('');
@@ -1409,7 +1368,6 @@ export default function InterviewRoom() {
       return;
     }
     isCompletingRef.current = true;
-    stopTtsPlayback();
     setIsCompleting(true);
     try {
       if (hasUnsavedDraft && activeQuestion) {
@@ -1753,7 +1711,6 @@ export default function InterviewRoom() {
                       await livekitRoomRef.current.startAudio().catch(() => { });
                       setAudioPlaybackBlocked(!livekitRoomRef.current.canPlaybackAudio);
                     }
-                    if (aiReply) speakText(aiReply);
                   }}
                   onPreviousQuestion={() => goToQuestion(currentQuestionIndex - 1)}
                   onSubmitAnswer={handleSubmitAnswer}

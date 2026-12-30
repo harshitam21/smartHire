@@ -121,7 +121,3 @@ def test_scoring_blocks_prompt_injection_and_api_enforces_ownership(client):
     )
     assert bad_pdf.status_code == 400
     assert "format" in bad_pdf.json()["detail"].lower()
-
-    # Oversized TTS payload must be rejected
-    bad_tts = client.post("/api/v1/interviews/tts", headers=h1, json={"text": "a" * 2000})
-    assert bad_tts.status_code == 400

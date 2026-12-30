@@ -14,7 +14,6 @@ from typing import Any, Dict, List, Optional
 MAX_ANSWER_CHARS = 12_000
 MAX_MESSAGE_CHARS = 4_000
 MAX_QUESTION_CHARS = 2_000
-MAX_TTS_CHARS = 1_500
 MAX_AUDIO_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
 
 ALLOWED_AUDIO_MIME_PREFIXES = ("audio/", "video/webm", "application/octet-stream")

@@ -6,7 +6,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File, Form, Body
-from fastapi.responses import StreamingResponse, Response, FileResponse
+from fastapi.responses import Response, FileResponse
 from pydantic import BaseModel
 import httpx
 from sqlalchemy.orm import Session
@@ -32,7 +32,6 @@ from app.services.guardrails import (
     MAX_AUDIO_UPLOAD_BYTES,
     MAX_MESSAGE_CHARS,
     MAX_QUESTION_CHARS,
-    MAX_TTS_CHARS,
     inspect_candidate_input,
     sanitize_ai_reply,
 )
@@ -868,34 +867,6 @@ def get_livekit_token(
         "url": settings.LIVEKIT_URL,
         "room_name": room_name,
     }
-
-
-class TTSRequest(BaseModel):
-    text: str
-
-
-@router.post("/tts")
-def synthesize_google_tts(
-    body: TTSRequest,
-    current_user: User = Depends(get_current_user),
-):
-    """Synthesize speech audio using Google TTS (gTTS) and return MP3 stream."""
-    if not body.text or not body.text.strip():
-        raise HTTPException(status_code=400, detail="Text is required")
-    if len(body.text) > MAX_TTS_CHARS:
-        raise HTTPException(status_code=400, detail=f"Text exceeds maximum length of {MAX_TTS_CHARS} characters")
-
-    try:
-        from gtts import gTTS
-
-        buf = io.BytesIO()
-        tts = gTTS(text=body.text.strip(), lang="en", slow=False)
-        tts.write_to_fp(buf)
-        buf.seek(0)
-        return StreamingResponse(buf, media_type="audio/mpeg")
-    except Exception as exc:
-        logger.warning("TTS synthesis failed: %s", exc)
-        raise HTTPException(status_code=502, detail=f"TTS synthesis failed: {exc}")
 
 
 ALLOWED_VIDEO_EXTENSIONS = {".webm", ".mp4", ".mkv", ".ogg"}
