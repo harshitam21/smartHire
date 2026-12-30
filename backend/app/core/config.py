@@ -45,16 +45,18 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "")
     CORS_ORIGIN_REGEX: str = os.getenv(
         "CORS_ORIGIN_REGEX",
-        r"^https://([a-z0-9-]+\.)*amplifyapp\.com$",
+        r"^https://([a-z0-9-]+\.)*(amplifyapp\.com|amplify\.app)$",
     )
     AUTH_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("AUTH_RATE_LIMIT_PER_MINUTE", "20"))
 
     # Environment
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
 
-    # Gemini AI
+    # Gemini & Groq AI
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+    GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 
     # LiveKit
     LIVEKIT_URL: str = os.getenv("LIVEKIT_URL", "")

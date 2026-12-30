@@ -701,7 +701,10 @@ export default function InterviewRoom() {
     const freqData = new Uint8Array(analyser.frequencyBinCount);
 
     const sampleInterval = setInterval(() => {
-      if (stopped || (typeof window !== 'undefined' && window.speechSynthesis?.speaking)) return;
+      const ttsPlaying =
+        Boolean(ttsAudioRef.current && !ttsAudioRef.current.paused) ||
+        (typeof window !== 'undefined' && Boolean(window.speechSynthesis?.speaking));
+      if (stopped || ttsPlaying) return;
       analyser.getByteTimeDomainData(timeData);
       let sumSq = 0;
       for (let i = 0; i < timeData.length; i++) {
@@ -925,27 +928,36 @@ export default function InterviewRoom() {
     };
   }, [isReviewer, session?.status]);
 
-  const speakText = async (text: string) => {
-    if (!text.trim()) return;
+  const stopTtsPlayback = () => {
     if (ttsAudioRef.current) {
       ttsAudioRef.current.pause();
       ttsAudioRef.current = null;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.rate = 1.05;
-      window.speechSynthesis.speak(u);
-      return;
     }
+  };
+
+  const speakText = async (text: string) => {
+    if (!text.trim()) return;
+    stopTtsPlayback();
     try {
       const resp = await api.post('/interviews/tts', { text }, { responseType: 'blob' });
       const url = URL.createObjectURL(resp.data);
       const audio = new Audio(url);
       ttsAudioRef.current = audio;
-      audio.onended = () => URL.revokeObjectURL(url);
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        if (ttsAudioRef.current === audio) ttsAudioRef.current = null;
+      };
       await audio.play();
-    } catch { }
+    } catch (err: any) {
+      if (err?.name === 'NotAllowedError') {
+        setAudioPlaybackBlocked(true);
+      } else {
+        console.warn('TTS playback unavailable:', err);
+      }
+    }
   };
 
   // LiveKit Room connection (active for all rounds: HR/Behavioral converse with follow-ups; Technical/Aptitude evaluate spoken answers)
@@ -1071,19 +1083,23 @@ export default function InterviewRoom() {
 
   const requestAiReply = async (userMsg: string) => {
     const q = session?.questions?.[currentQuestionIndex];
-    if (!q || !userMsg.trim()) return;
+    const trimmed = userMsg.trim();
+    if (!q || trimmed.split(/\s+/).filter(Boolean).length < 2) return;
     setIsAiReplying(true);
     try {
       const { data } = await api.post(`/interviews/sessions/${sessionId}/ai-reply`, {
         question: q.question,
-        user_message: userMsg,
+        user_message: trimmed,
         expected_keywords: q.expected_keywords || [],
       });
       if (data.reply) {
         setAiReply(data.reply);
         speakText(data.reply);
       }
-    } catch { } finally {
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail || 'AI interviewer is unavailable right now.';
+      toast.error(detail, { id: 'ai-reply-err' });
+    } finally {
       setIsAiReplying(false);
     }
   };
@@ -1108,6 +1124,7 @@ export default function InterviewRoom() {
     const dataArray = new Uint8Array(analyser.frequencyBinCount);
     let activeRecorder: MediaRecorder | null = null;
     let speaking = false;
+    let voicedPolls = 0;
     let silenceStart: number | null = null;
 
     const startSegmentRecorder = () => {
@@ -1119,7 +1136,7 @@ export default function InterviewRoom() {
       rec.onstop = async () => {
         const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
         setIsRecordingAudio(false);
-        if (stopped || blob.size < 400) return;
+        if (stopped || isVoicePausedRef.current || blob.size < 1200) return;
         setIsTranscribing(true);
         try {
           const formData = new FormData();
@@ -1136,7 +1153,10 @@ export default function InterviewRoom() {
             setAnswerText((prev) => (prev ? `${prev.trimEnd()} ${text}` : text));
             await requestAiReply(text);
           }
-        } catch { } finally {
+        } catch (err: any) {
+          const detail = err?.response?.data?.detail || 'Speech transcription failed.';
+          toast.error(detail, { id: 'transcribe-err' });
+        } finally {
           setIsTranscribing(false);
         }
       };
@@ -1146,23 +1166,38 @@ export default function InterviewRoom() {
     };
 
     const vadInterval = setInterval(() => {
-      if (stopped || (typeof window !== 'undefined' && window.speechSynthesis?.speaking)) return;
+      const ttsPlaying =
+        Boolean(ttsAudioRef.current && !ttsAudioRef.current.paused) ||
+        (typeof window !== 'undefined' && Boolean(window.speechSynthesis?.speaking));
+      if (stopped || isVoicePausedRef.current || ttsPlaying) {
+        voicedPolls = 0;
+        if (speaking) {
+          speaking = false;
+          silenceStart = null;
+          if (activeRecorder?.state === 'recording') activeRecorder.stop();
+        }
+        return;
+      }
       if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => { });
       analyser.getByteFrequencyData(dataArray);
       const speechBins = dataArray.slice(2, 48);
       const avgVolume = speechBins.reduce((sum, v) => sum + v, 0) / speechBins.length;
-      if (avgVolume > 5) {
+      if (avgVolume > 18) {
         silenceStart = null;
-        if (!speaking) {
+        voicedPolls += 1;
+        if (!speaking && voicedPolls >= 2) {
           speaking = true;
           startSegmentRecorder();
         }
-      } else if (speaking) {
-        if (!silenceStart) silenceStart = Date.now();
-        else if (Date.now() - silenceStart > 1400) {
-          speaking = false;
-          silenceStart = null;
-          if (activeRecorder?.state === 'recording') activeRecorder.stop();
+      } else {
+        voicedPolls = 0;
+        if (speaking) {
+          if (!silenceStart) silenceStart = Date.now();
+          else if (Date.now() - silenceStart > 1400) {
+            speaking = false;
+            silenceStart = null;
+            if (activeRecorder?.state === 'recording') activeRecorder.stop();
+          }
         }
       }
     }, 150);
@@ -1285,6 +1320,7 @@ export default function InterviewRoom() {
     responsesList = session?.responses || []
   ) => {
     const clampedIdx = Math.max(0, Math.min(idx, Math.max(0, questionsList.length - 1)));
+    stopTtsPlayback();
     setCurrentQuestionIndex(clampedIdx);
     setAnswerText(getSavedAnswerForQuestion(questionsList[clampedIdx], responsesList));
     setInterimTranscript('');
@@ -1373,6 +1409,7 @@ export default function InterviewRoom() {
       return;
     }
     isCompletingRef.current = true;
+    stopTtsPlayback();
     setIsCompleting(true);
     try {
       if (hasUnsavedDraft && activeQuestion) {

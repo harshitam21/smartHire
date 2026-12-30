@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install LiveKit voice worker dependencies (separate from FastAPI requirements.txt)
-RUN pip install --no-cache-dir \
+RUN pip install --no-cache-dir --prefer-binary \
     "livekit-agents==1.9.1" \
     "livekit-plugins-openai==1.9.1" \
     "livekit-plugins-silero==1.9.1" \

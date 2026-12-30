@@ -370,7 +370,7 @@ async def entrypoint(ctx: JobContext) -> None:
     groq_key = os.getenv("GROQ_API_KEY")
     if groq_key:
         llm = openai.LLM(
-            model="openai/gpt-oss-20b",
+            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
             base_url="https://api.groq.com/openai/v1",
             api_key=groq_key,
         )
@@ -462,13 +462,9 @@ async def entrypoint(ctx: JobContext) -> None:
         ),
     )
 
-    await session.generate_reply(
-        instructions=(
-            f"Warmly welcome {session_ctx['candidate_name']} to their {session_ctx['title']} mock interview "
-            "in 1-2 brief conversational sentences and let them know they can begin sharing their thoughts "
-            "whenever they are ready. Do NOT read or narrate the interview question text aloud, as it is already "
-            "visible on their screen."
-        ),
+    await session.say(
+        f"Welcome {session_ctx['candidate_name']}. Take a moment to read the prompt on your screen, "
+        "and share your answer whenever you're ready.",
         allow_interruptions=True,
     )
 
