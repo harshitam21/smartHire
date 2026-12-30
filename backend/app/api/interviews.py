@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.redis_client import cache_delete, cache_get_json, cache_set_json
 from app.models.user import User, UserRole
+from app.models.resume import Resume
 from app.models.interview import InterviewTemplate, InterviewSession, SessionStatus
 from app.schemas.interview import (
     InterviewTemplateCreate, InterviewTemplateOut,
@@ -77,6 +78,63 @@ def _serialize_session(session: InterviewSession) -> InterviewSessionOut:
     out.attempt_history = _clean_attempt_history(out.attempt_history)
     return out
 
+def _resolve_resume_context(
+    db: Session,
+    owner_user_id: int,
+    interview_source: str,
+    resume_id: Optional[int],
+    allow_any_owner: bool = False,
+) -> tuple[List[str], Optional[str], Optional[str]]:
+    """
+    Load resume skills/summary ONLY when interview_source == 'resume_based'.
+    Returns (skills, candidate_summary, resume_filename).
+    """
+    if (interview_source or "role_based").lower() != "resume_based":
+        return [], None, None
+
+    query = db.query(Resume)
+    if resume_id:
+        resume = query.filter(Resume.id == resume_id).first()
+        if not resume:
+            raise HTTPException(status_code=404, detail="Selected resume not found.")
+        if not allow_any_owner and resume.user_id != owner_user_id:
+            raise HTTPException(status_code=403, detail="Not authorized to use this resume.")
+    else:
+        resume = (
+            query.filter(Resume.user_id == owner_user_id)
+            .order_by(Resume.uploaded_at.desc())
+            .first()
+        )
+        if not resume:
+            raise HTTPException(
+                status_code=400,
+                detail="No uploaded resume found. Please upload a resume first or choose Role-Based interview.",
+            )
+
+    seen: set[str] = set()
+    merged_skills: List[str] = []
+    for item in list(resume.skills or []) + list(resume.technologies or []):
+        text = str(item).strip()
+        low = text.lower()
+        if text and low not in seen:
+            seen.add(low)
+            merged_skills.append(text)
+
+    summary_parts: List[str] = []
+    if resume.summary:
+        summary_parts.append(str(resume.summary).strip())
+    for exp in (resume.experience_details or [])[:4]:
+        if isinstance(exp, dict):
+            role = exp.get("role", "")
+            comp = exp.get("company", "")
+            hl = "; ".join(str(h) for h in (exp.get("highlights") or [])[:2])
+            line = f"{role}{f' at {comp}' if comp else ''}{f': {hl}' if hl else ''}".strip()
+            if line:
+                summary_parts.append(line)
+
+    return merged_skills, "\n".join(summary_parts) or None, resume.filename
+
+
 # ----------------- AI QUESTION GENERATION -----------------
 
 @router.post("/generate-questions")
@@ -86,15 +144,27 @@ def generate_questions_api(
     db: Session = Depends(get_db)
 ):
     """
-    Generate mock interview questions strictly from interview type, difficulty,
-    and target role/domain (independent of uploaded resumes).
+    Generate mock interview questions based on explicit interview_source:
+    - role_based (default): strictly from interview type, difficulty, and target role/domain
+    - resume_based: tailored to the candidate's uploaded resume
     """
+    source_kind = req.interview_source or "role_based"
+    skills, summary, resume_filename = _resolve_resume_context(
+        db=db,
+        owner_user_id=current_user.id,
+        interview_source=source_kind,
+        resume_id=req.resume_id,
+        allow_any_owner=current_user.role in [UserRole.RECRUITER, UserRole.ADMIN],
+    )
     try:
         questions = generate_interview_questions(
             interview_type=req.interview_type.value if hasattr(req.interview_type, 'value') else str(req.interview_type),
             difficulty=req.difficulty.value if hasattr(req.difficulty, 'value') else str(req.difficulty),
             domain=req.domain,
-            num_questions=req.num_questions
+            skills=skills if source_kind == "resume_based" else None,
+            candidate_summary=summary if source_kind == "resume_based" else None,
+            num_questions=req.num_questions,
+            interview_source=source_kind,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
@@ -102,7 +172,9 @@ def generate_questions_api(
         "interview_type": req.interview_type,
         "difficulty": req.difficulty,
         "domain": req.domain,
-        "skills_considered": [],
+        "interview_source": source_kind,
+        "resume_filename": resume_filename,
+        "skills_considered": skills if source_kind == "resume_based" else [],
         "questions": questions
     }
 
@@ -198,17 +270,33 @@ def create_session(
         if tmpl and tmpl.questions:
             questions = tmpl.questions
 
-    # If no questions from template, generate strictly from target role/type (independent of resumes)
+    # If no questions from template, generate from role or resume depending on interview_source
+    source_kind = session_in.interview_source or "role_based"
+    resume_filename: Optional[str] = None
     if not questions:
+        skills, summary, resume_filename = _resolve_resume_context(
+            db=db,
+            owner_user_id=target_candidate_id,
+            interview_source=source_kind,
+            resume_id=session_in.resume_id,
+            allow_any_owner=current_user.role in [UserRole.RECRUITER, UserRole.ADMIN],
+        )
         try:
             questions = generate_interview_questions(
                 interview_type=session_in.interview_type.value if hasattr(session_in.interview_type, 'value') else str(session_in.interview_type),
                 difficulty=session_in.difficulty.value if hasattr(session_in.difficulty, 'value') else str(session_in.difficulty),
                 domain=session_in.title or "Software Engineering",
-                num_questions=5
+                skills=skills if source_kind == "resume_based" else None,
+                candidate_summary=summary if source_kind == "resume_based" else None,
+                num_questions=5,
+                interview_source=source_kind,
             )
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc))
+
+    initial_metrics: Dict[str, Any] = {"interview_source": source_kind}
+    if resume_filename:
+        initial_metrics["resume_filename"] = resume_filename
 
     session = InterviewSession(
         candidate_id=target_candidate_id,
@@ -219,6 +307,7 @@ def create_session(
         difficulty=session_in.difficulty,
         questions=questions,
         responses=[],
+        detailed_metrics=initial_metrics,
         scheduled_at=session_in.scheduled_at,
         communication_score=0.0,
         confidence_score=0.0,
@@ -383,7 +472,13 @@ def complete_session(
     session.strengths = scores["strengths"]
     session.weaknesses = scores["weaknesses"]
     session.improvement_suggestions = scores["improvement_suggestions"]
-    session.detailed_metrics = scores["detailed_metrics"]
+    prev_metrics = dict(session.detailed_metrics or {})
+    merged_metrics = dict(scores["detailed_metrics"] or {})
+    if prev_metrics.get("interview_source"):
+        merged_metrics["interview_source"] = prev_metrics["interview_source"]
+    if prev_metrics.get("resume_filename"):
+        merged_metrics["resume_filename"] = prev_metrics["resume_filename"]
+    session.detailed_metrics = merged_metrics
 
     flag_modified(session, "strengths")
     flag_modified(session, "weaknesses")

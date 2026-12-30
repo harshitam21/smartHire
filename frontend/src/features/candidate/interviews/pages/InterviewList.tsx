@@ -9,12 +9,20 @@ import MetricCard from '../../../../components/ui/MetricCard';
 import EmptyState from '../../../../components/ui/EmptyState';
 import SessionCard from '../components/SessionCard';
 import ScheduleSessionModal from '../components/ScheduleSessionModal';
-import type { DifficultyLevel, InterviewSession, InterviewTemplate, InterviewType } from '../../../../types';
+import type {
+  DifficultyLevel,
+  InterviewSession,
+  InterviewSource,
+  InterviewTemplate,
+  InterviewType,
+  Resume,
+} from '../../../../types';
 
 export default function InterviewList() {
   const navigate = useNavigate();
   const [sessions, setSessions] = useState<InterviewSession[]>([]);
   const [templates, setTemplates] = useState<InterviewTemplate[]>([]);
+  const [resumes, setResumes] = useState<Resume[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
@@ -25,12 +33,14 @@ export default function InterviewList() {
   useEffect(() => {
     (async () => {
       try {
-        const [sessRes, tempRes] = await Promise.all([
+        const [sessRes, tempRes, resumeRes] = await Promise.all([
           api.get('/interviews/sessions'),
           api.get('/interviews/templates'),
+          api.get('/resumes/'),
         ]);
         setSessions(sessRes.data);
         setTemplates(tempRes.data);
+        setResumes(resumeRes.data || []);
       } catch {
         toast.error('Failed to load interviews');
       } finally {
@@ -44,6 +54,8 @@ export default function InterviewList() {
     template_id: number | null;
     interview_type: InterviewType;
     difficulty: DifficultyLevel;
+    interview_source: InterviewSource;
+    resume_id: number | null;
   }) => {
     setIsCreating(true);
     try {
@@ -192,6 +204,7 @@ export default function InterviewList() {
         open={showModal}
         isCreating={isCreating}
         templates={templates}
+        resumes={resumes}
         onClose={() => setShowModal(false)}
         onCreate={handleCreateSession}
       />

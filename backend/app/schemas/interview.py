@@ -1,4 +1,4 @@
-from typing import List, Optional, Any, Dict
+from typing import List, Literal, Optional, Any, Dict
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 from app.models.interview import InterviewType, DifficultyLevel, SessionStatus
@@ -28,6 +28,7 @@ class InterviewSessionCreate(BaseModel):
     template_id: Optional[int] = None
     interview_type: InterviewType = InterviewType.TECHNICAL
     difficulty: DifficultyLevel = DifficultyLevel.MID
+    interview_source: Literal["role_based", "resume_based"] = "role_based"
     resume_id: Optional[int] = None
     candidate_id: Optional[int] = None
     scheduled_at: Optional[datetime] = None
@@ -82,6 +83,7 @@ class GenerateQuestionsRequest(BaseModel):
     interview_type: InterviewType = InterviewType.TECHNICAL
     difficulty: DifficultyLevel = DifficultyLevel.MID
     domain: str = "Software Engineering"
+    interview_source: Literal["role_based", "resume_based"] = "role_based"
     resume_id: Optional[int] = None
     num_questions: int = 5
 

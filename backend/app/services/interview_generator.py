@@ -38,14 +38,31 @@ def _build_type_prompt_guidance(
     skills: Optional[List[str]],
     candidate_summary: Optional[str],
     num_questions: int,
+    interview_source: str = "role_based",
 ) -> str:
-    """Build strictly role- and type-scoped Gemini instructions independent of candidate resumes."""
-    del skills, candidate_summary  # Mock interviews are independent of uploaded resumes
+    """Build strictly role-based or explicitly resume-based Gemini instructions."""
+    is_resume_based = (interview_source or "role_based").lower() == "resume_based"
+    resume_block = ""
+    if is_resume_based:
+        clean_skills = [str(s).strip() for s in (skills or []) if str(s).strip()][:20]
+        clean_summary = (candidate_summary or "").strip()[:1200]
+        parts = []
+        if clean_skills:
+            parts.append(f"Candidate Resume Skills & Technologies: {', '.join(clean_skills)}")
+        if clean_summary:
+            parts.append(f"Candidate Experience & Summary:\n{clean_summary}")
+        if parts:
+            resume_block = (
+                "\nRESUME CONTEXT (tailor questions directly to this candidate's background, projects, and listed skills):\n"
+                + "\n".join(parts)
+                + "\n"
+            )
 
     if itype == "hr":
         return (
             f"You are an experienced People Partner / HR interviewer conducting a conversational HR round "
             f"at '{difficulty}' level for '{domain}'.\n"
+            f"{resume_block}"
             "STRICT RULES:\n"
             "- Generate ONLY conversational HR questions focused on PERSONALITY & WORKPLACE ETHICS: integrity under pressure, "
             "honesty/transparency, empathy, humility/coachability, value alignment, ethical dilemmas, and emotional composure.\n"
@@ -58,6 +75,7 @@ def _build_type_prompt_guidance(
         return (
             f"You are an engineering leadership & ethics interviewer conducting a conversational behavioral (STAR) round "
             f"at '{difficulty}' level for '{domain}'.\n"
+            f"{resume_block}"
             "STRICT RULES:\n"
             "- Generate ONLY situational and past-experience behavioral questions (STAR) designed to evaluate PERSONALITY, "
             "ETHICAL INTEGRITY, empathy, owning mistakes honestly, standing up for fairness/privacy, crediting teammates, and composure.\n"
@@ -70,6 +88,7 @@ def _build_type_prompt_guidance(
         return (
             f"You are an analytical assessment designer creating a question-based Aptitude & Logical Reasoning test "
             f"at '{difficulty}' level for '{domain}'.\n"
+            f"{resume_block}"
             "STRICT RULES:\n"
             "- Generate ONLY quantitative reasoning, probability/estimation puzzles, algorithmic complexity deduction, "
             "root-cause logical elimination, and structured analytical brainteasers.\n"
@@ -79,15 +98,35 @@ def _build_type_prompt_guidance(
         )
 
     if itype == "comprehensive":
+        scope_rule = (
+            "- Ground technical questions directly in the candidate's listed resume skills and experience.\n"
+            if is_resume_based
+            else f"- Only include AI/ML, Computer Vision, RAG, NLP, or LLM topics if '{domain}' explicitly requests them.\n"
+        )
         return (
             f"You are an expert interviewer designing a balanced comprehensive assessment at '{difficulty}' difficulty "
-            f"strictly for the role '{domain}'.\n"
-            f"- Only include AI/ML, Computer Vision, RAG, NLP, or LLM topics if '{domain}' explicitly requests them.\n"
-            f"Generate exactly {num_questions} questions mixing technical engineering for '{domain}', behavioral STAR, HR alignment, and analytical reasoning.\n"
+            f"for '{domain}'.\n"
+            f"{resume_block}"
+            f"{scope_rule}"
+            f"Generate exactly {num_questions} questions mixing technical engineering, behavioral STAR, HR alignment, and analytical reasoning.\n"
             "Return a JSON array of objects with keys: question, category, difficulty, expected_keywords (4-6 short strings), tips."
         )
 
     # Default: technical
+    if is_resume_based:
+        return (
+            f"You are a senior technical interviewer designing a RESUME-BASED '{difficulty}' technical assessment "
+            f"for '{domain}'.\n"
+            f"{resume_block}"
+            "STRICT RULES:\n"
+            "- Generate hands-on technical engineering, architecture, debugging, and trade-off questions directly grounded "
+            "in the candidate's resume skills, technologies, and experience listed above.\n"
+            "- Reference concrete technologies and experience areas from the resume rather than unrelated topics.\n"
+            "- Do NOT ask generic HR motivation questions.\n"
+            f"Generate exactly {num_questions} technical questions as a JSON array of objects:\n"
+            '{"question": string, "category": string, "difficulty": string, "expected_keywords": array of 4-6 short technical concepts, "tips": string}'
+        )
+
     return (
         f"You are a senior technical interviewer designing a question-based '{difficulty}' technical assessment "
         f"strictly for the role '{domain}'.\n"
@@ -107,6 +146,7 @@ def generate_questions_with_gemini(
     skills: Optional[List[str]] = None,
     candidate_summary: Optional[str] = None,
     num_questions: int = 5,
+    interview_source: str = "role_based",
 ) -> List[Dict[str, Any]]:
     """
     Generate type-specific interview questions using the Google Gemini REST API.
@@ -117,6 +157,7 @@ def generate_questions_with_gemini(
         raise RuntimeError("GEMINI_API_KEY is not configured for question generation.")
 
     itype = (interview_type or "technical").lower()
+    source_kind = "resume_based" if (interview_source or "").lower() == "resume_based" else "role_based"
     mode = get_interview_mode(itype)
     prompt = _build_type_prompt_guidance(
         itype=itype,
@@ -125,6 +166,7 @@ def generate_questions_with_gemini(
         skills=skills,
         candidate_summary=candidate_summary,
         num_questions=num_questions,
+        interview_source=source_kind,
     )
 
     url = (
@@ -168,6 +210,7 @@ def generate_questions_with_gemini(
                 "tips": item.get("tips", ""),
                 "interview_type": itype,
                 "interview_mode": mode,
+                "interview_source": source_kind,
                 "source": f"Gemini AI ({settings.GEMINI_MODEL})",
                 "time_limit_seconds": 120,
             })
@@ -190,20 +233,22 @@ def generate_interview_questions(
     domain: str = "Software Engineering",
     skills: Optional[List[str]] = None,
     candidate_summary: Optional[str] = None,
-    num_questions: int = 5
+    num_questions: int = 5,
+    interview_source: str = "role_based",
 ) -> List[Dict[str, Any]]:
     """
     Generate type-specific interview questions via Gemini (no offline fallback):
-    - technical / aptitude: question_based
-    - hr / behavioral: conversational
-    - comprehensive: mixed
+    - interview_source='role_based': strictly role/type scoped (ignores resume)
+    - interview_source='resume_based': tailored to candidate's resume skills & experience
     """
+    source_kind = "resume_based" if (interview_source or "").lower() == "resume_based" else "role_based"
     gemini_questions = generate_questions_with_gemini(
         interview_type=interview_type,
         difficulty=difficulty,
         domain=domain,
-        skills=skills,
-        candidate_summary=candidate_summary,
+        skills=skills if source_kind == "resume_based" else None,
+        candidate_summary=candidate_summary if source_kind == "resume_based" else None,
         num_questions=num_questions,
+        interview_source=source_kind,
     )
     return gemini_questions[:num_questions]

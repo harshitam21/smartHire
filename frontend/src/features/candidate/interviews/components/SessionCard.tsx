@@ -23,6 +23,11 @@ export default function SessionCard({
             <div className="flex flex-wrap items-center gap-2">
               <span className="badge-blue text-xs uppercase font-semibold">{s.interview_type}</span>
               <span className="badge-gray text-xs uppercase font-semibold">{s.difficulty}</span>
+              <span className="badge-gray text-xs uppercase font-semibold">
+                {(s.detailed_metrics?.interview_source || s.questions?.[0]?.interview_source) === 'resume_based'
+                  ? 'Resume-Based'
+                  : 'Role-Based'}
+              </span>
             </div>
             <h3 className="text-xl font-bold text-slate-900 mt-2">{s.title}</h3>
           </div>

@@ -39,6 +39,7 @@ export interface ResumeUploadResponse {
 }
 
 export type InterviewType = 'technical' | 'hr' | 'behavioral' | 'aptitude' | 'comprehensive';
+export type InterviewSource = 'role_based' | 'resume_based';
 export type DifficultyLevel = 'entry' | 'mid' | 'senior' | 'lead';
 export type SessionStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled';
 
@@ -63,6 +64,7 @@ export interface InterviewQuestion {
   expected_keywords?: string[];
   tips?: string;
   time_limit_seconds?: number;
+  interview_source?: InterviewSource;
   source?: string;
 }
 

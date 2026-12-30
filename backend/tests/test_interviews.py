@@ -194,6 +194,62 @@ def test_resume_and_mock_interviews_are_independent(client, tmp_path):
     assert len(result["improvement_suggestions"]) > 0
 
 
+def test_resume_based_interview_uses_uploaded_resume_and_requires_one(client):
+    """Verify interview_source='resume_based' uses uploaded resume and returns 400 when missing."""
+    reg_resp = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "resume_mode_user@smarthire.ai",
+            "password": "Password123!",
+            "full_name": "Resume Mode Tester",
+            "role": "candidate",
+        },
+    )
+    headers = {"Authorization": f"Bearer {reg_resp.json()['access_token']}"}
+
+    # Missing resume -> 400
+    missing_resp = client.post(
+        "/api/v1/interviews/sessions",
+        headers=headers,
+        json={
+            "title": "Software Engineer",
+            "interview_type": "technical",
+            "difficulty": "mid",
+            "interview_source": "resume_based",
+        },
+    )
+    assert missing_resp.status_code == 400
+
+    # Upload resume with OpenCV / PyTorch
+    resume_text = "Skills: OpenCV, PyTorch, Python, FastAPI. Built real-time computer vision pipelines."
+    up_resp = client.post(
+        "/api/v1/resumes/upload",
+        headers=headers,
+        files={"file": ("cv_resume.txt", resume_text.encode("utf-8"), "text/plain")},
+    )
+    assert up_resp.status_code == 201
+    resume_id = up_resp.json()["resume"]["id"]
+
+    # Explicit resume_based -> uses resume and stores interview_source
+    create_resp = client.post(
+        "/api/v1/interviews/sessions",
+        headers=headers,
+        json={
+            "title": "Software Engineer",
+            "interview_type": "technical",
+            "difficulty": "mid",
+            "interview_source": "resume_based",
+            "resume_id": resume_id,
+        },
+    )
+    assert create_resp.status_code == 201
+    sess = create_resp.json()
+    assert sess["detailed_metrics"]["interview_source"] == "resume_based"
+    assert sess["detailed_metrics"]["resume_filename"] == "cv_resume.txt"
+    q_text = " ".join(q.get("question", "") for q in sess["questions"]).lower()
+    assert "opencv" in q_text or "pytorch" in q_text or "python" in q_text
+
+
 def test_milestone3_speech_and_vision_analysis(client):
     """Verify Milestone 3 speech analysis, filler-word detection, vision telemetry, and feedback."""
     from app.services.speech_analyzer import analyze_speech

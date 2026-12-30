@@ -107,10 +107,12 @@ def mock_llm_providers(request, monkeypatch):
         skills=None,
         candidate_summary=None,
         num_questions: int = 5,
+        interview_source: str = "role_based",
     ):
         itype = (interview_type or "technical").lower()
+        source_kind = "resume_based" if (interview_source or "").lower() == "resume_based" else "role_based"
         mode = interview_generator.get_interview_mode(itype)
-        skill_hint = (skills[0] if skills else domain) or "systems"
+        skill_hint = (skills[0] if (source_kind == "resume_based" and skills) else domain) or "systems"
         pools = {
             "technical": [
                 (f"How have you applied {skill_hint} in {domain} and handled architectural trade-offs?", "Core Technical", [skill_hint.lower(), "architecture", "trade-offs"]),
@@ -159,6 +161,7 @@ def mock_llm_providers(request, monkeypatch):
                 "tips": "Be concrete and structured.",
                 "interview_type": itype,
                 "interview_mode": mode,
+                "interview_source": source_kind,
                 "source": "Gemini AI (mock)",
                 "time_limit_seconds": 120,
             }
