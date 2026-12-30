@@ -31,34 +31,65 @@ def get_interview_mode(interview_type: str) -> str:
     return INTERVIEW_MODE_BY_TYPE.get((interview_type or "technical").lower(), "question_based")
 
 
+def _build_question_style_rules(difficulty: str, is_resume_based: bool) -> str:
+    """Enforce crisp, natural human-interviewer phrasing with zero bloated backstories."""
+    lvl = (difficulty or "mid").lower()
+    if lvl == "entry":
+        example = (
+            'GOOD: "Why would you use a Python set instead of a list for checking active tokens?"\n'
+            'GOOD: "How do you avoid hitting the database repeatedly when loading related records?"\n'
+            'BAD: "In your Flask API, you notice that modifying a default mutable argument like a list retains items across HTTP requests. Why does this happen and how should you fix it?"\n'
+        )
+    elif lvl in {"senior", "lead"}:
+        example = (
+            'GOOD: "How would you handle cache invalidation across multiple API instances?"\n'
+            'GOOD: "When would you pick a message queue over a synchronous REST call?"\n'
+            'BAD: "In the context of building a high-throughput distributed pipeline, how do you mitigate latency spikes while ensuring eventual consistency and zero data loss across regions?"\n'
+        )
+    else:
+        example = (
+            'GOOD: "How do you safely handle partial failures when calling an external API?"\n'
+            'GOOD: "When would you add a database index, and what trade-off does it introduce?"\n'
+            'BAD: "A background worker script crashes intermittently due to malformed webhook payloads. Explain the root cause, write a mitigation plan, and describe how you monitor regressions."\n'
+        )
+
+    framework_rule = (
+        "- Reference ONE concrete skill or project from the resume per question — never stack multiple technologies into one sentence.\n"
+        if is_resume_based
+        else "- Do NOT invent specific frameworks (like Flask vs Django) unless the role title names them; keep questions language/role-appropriate.\n"
+    )
+    return (
+        "QUESTION STYLE (STRICT — SOUND LIKE A REAL HUMAN INTERVIEWER):\n"
+        "- Write crisp, direct, conversational questions — 1 short sentence (~10–22 words), ONE question per item.\n"
+        "- NO fake scenario preambles (never start with 'In your Flask API, you notice...', 'In the context of...', 'A background worker crashes intermittently...').\n"
+        "- NO multi-part stacked prompts ('Explain X, why Y happens, and how you would fix Z').\n"
+        f"{framework_rule}"
+        f"{example}"
+    )
+
+
 def _build_difficulty_guidance(difficulty: str) -> str:
-    """Return balanced scope, complexity, and phrasing constraints for the target level."""
+    """Return balanced scope and complexity for the target level."""
     lvl = (difficulty or "mid").lower()
     if lvl == "entry":
         return (
-            "DIFFICULTY CALIBRATION — ENTRY / JUNIOR LEVEL (BALANCED):\n"
-            "- Target a realistic new-grad / 0–1 yr junior engineer interview — neither trivial textbook definitions nor senior system-design marathons.\n"
-            "- Avoid bare 'What is X?' recall questions; instead ask practical 'how / why / when / compare / debug' questions tied to a small-to-medium app, API, query, or project.\n"
-            "- Keep each question clear and answerable in 1–2 concise sentences (~20–38 words) focusing on one core scenario or comparison.\n"
-            "- Appropriate scope: core fundamentals applied in practice, data structures & complexity basics, clean REST/DB modeling, simple bug diagnosis, testing, and explaining real trade-offs at single-service scale.\n"
-            "- Avoid: multi-region distributed consensus, sharding clusters, Kafka/Kubernetes internals, or 4-part mega-prompts.\n"
+            "DIFFICULTY — ENTRY / JUNIOR (BALANCED):\n"
+            "- Realistic new-grad / 0–1 yr interview depth: practical 'how / why / when' thinking, not bare textbook definitions ('What is a list?').\n"
+            "- Avoid senior distributed systems, sharding, consensus, or Kafka/Kubernetes internals.\n"
         )
     if lvl == "senior":
         return (
-            "DIFFICULTY CALIBRATION — SENIOR LEVEL:\n"
-            "- Ask realistic architecture, scalability, reliability, performance optimization, and trade-off questions.\n"
-            "- Keep each question focused and concise (1–2 sentences).\n"
+            "DIFFICULTY — SENIOR:\n"
+            "- Architecture, scalability, reliability, performance, and trade-offs.\n"
         )
     if lvl == "lead":
         return (
-            "DIFFICULTY CALIBRATION — LEAD / STAFF LEVEL:\n"
-            "- Ask high-leverage system strategy, multi-service architecture, failure-domain isolation, capacity planning, and technical leadership questions.\n"
-            "- Keep each question focused and concise (1–2 sentences).\n"
+            "DIFFICULTY — LEAD / STAFF:\n"
+            "- System strategy, multi-service architecture, failure isolation, capacity planning, and technical leadership.\n"
         )
     return (
-        "DIFFICULTY CALIBRATION — MID LEVEL:\n"
-        "- Ask practical implementation, API/data modeling, testing, debugging, and everyday trade-off questions.\n"
-        "- Keep each question clear and concise (1–2 sentences) — avoid over-engineered multi-part prompts.\n"
+        "DIFFICULTY — MID:\n"
+        "- Practical implementation, API/data modeling, testing, debugging, and everyday trade-offs.\n"
     )
 
 
@@ -74,9 +105,10 @@ def _build_type_prompt_guidance(
     """Build strictly role-based or explicitly resume-based Gemini instructions calibrated to difficulty."""
     is_resume_based = (interview_source or "role_based").lower() == "resume_based"
     difficulty_block = _build_difficulty_guidance(difficulty)
+    style_block = _build_question_style_rules(difficulty, is_resume_based)
     lvl = (difficulty or "mid").lower()
     interviewer_persona = (
-        "friendly, encouraging interviewer"
+        "friendly, practical interviewer"
         if lvl == "entry"
         else "experienced interviewer"
         if lvl == "mid"
@@ -104,6 +136,7 @@ def _build_type_prompt_guidance(
             f"You are a warm People Partner / HR interviewer conducting a conversational HR round "
             f"at '{difficulty}' level for '{domain}'.\n"
             f"{difficulty_block}"
+            f"{style_block}"
             f"{resume_block}"
             "STRICT RULES:\n"
             "- Generate ONLY conversational HR questions focused on PERSONALITY & WORKPLACE ETHICS: integrity under pressure, "
@@ -118,6 +151,7 @@ def _build_type_prompt_guidance(
             f"You are a {interviewer_persona} conducting a conversational behavioral (STAR) round "
             f"at '{difficulty}' level for '{domain}'.\n"
             f"{difficulty_block}"
+            f"{style_block}"
             f"{resume_block}"
             "STRICT RULES:\n"
             "- Generate ONLY situational and past-experience behavioral questions (STAR) designed to evaluate PERSONALITY, "
@@ -138,6 +172,7 @@ def _build_type_prompt_guidance(
             f"You are an analytical assessment designer creating a question-based Aptitude & Logical Reasoning test "
             f"at '{difficulty}' level for '{domain}'.\n"
             f"{difficulty_block}"
+            f"{style_block}"
             f"{resume_block}"
             "STRICT RULES:\n"
             f"{apt_rule}"
@@ -156,6 +191,7 @@ def _build_type_prompt_guidance(
             f"You are a {interviewer_persona} designing a balanced comprehensive assessment at '{difficulty}' difficulty "
             f"for '{domain}'.\n"
             f"{difficulty_block}"
+            f"{style_block}"
             f"{resume_block}"
             f"{scope_rule}"
             f"Generate exactly {num_questions} questions mixing technical engineering, behavioral STAR, HR alignment, and analytical reasoning.\n"
@@ -164,21 +200,22 @@ def _build_type_prompt_guidance(
 
     # Default: technical
     tech_focus = (
-        f"- Generate foundational concepts, basic practical coding/usage, simple debugging, and clear explanation questions core to '{domain}'.\n"
+        f"- Cover practical fundamentals, data structures, debugging, API/DB basics, and clean code trade-offs core to '{domain}'.\n"
         if lvl == "entry"
-        else f"- Generate hands-on technical engineering, debugging, API/data modeling, and performance questions core to '{domain}'.\n"
+        else f"- Cover hands-on technical engineering, debugging, API/data modeling, and performance trade-offs core to '{domain}'.\n"
     )
     if is_resume_based:
         return (
             f"You are a {interviewer_persona} designing a RESUME-BASED '{difficulty}' technical assessment "
             f"for '{domain}'.\n"
             f"{difficulty_block}"
+            f"{style_block}"
             f"{resume_block}"
             "STRICT RULES:\n"
             f"{tech_focus}"
             "- Anchor questions directly in the candidate's listed resume skills, technologies, and projects.\n"
             "- Do NOT ask generic HR motivation questions.\n"
-            f"Generate exactly {num_questions} concise technical questions as a JSON array of objects:\n"
+            f"Generate exactly {num_questions} crisp technical questions as a JSON array of objects:\n"
             '{"question": string, "category": string, "difficulty": string, "expected_keywords": array of 3-5 short technical concepts, "tips": string}'
         )
 
@@ -186,11 +223,12 @@ def _build_type_prompt_guidance(
         f"You are a {interviewer_persona} designing a question-based '{difficulty}' technical assessment "
         f"strictly for the role '{domain}'.\n"
         f"{difficulty_block}"
+        f"{style_block}"
         "STRICT RULES:\n"
         f"{tech_focus}"
         f"- Do NOT ask AI/ML, Computer Vision, RAG, NLP, LLM, or Data Science questions unless '{domain}' itself explicitly asks for AI, ML, NLP, Computer Vision, or Data Science.\n"
         "- Do NOT ask generic HR motivation questions.\n"
-        f"Generate exactly {num_questions} concise technical questions as a JSON array of objects:\n"
+        f"Generate exactly {num_questions} crisp technical questions as a JSON array of objects:\n"
         '{"question": string, "category": string, "difficulty": string, "expected_keywords": array of 3-5 short technical concepts, "tips": string}'
     )
 
@@ -233,7 +271,7 @@ def generate_questions_with_gemini(
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "responseMimeType": "application/json",
-            "temperature": 0.65,
+            "temperature": 0.45,
         },
     }
 
