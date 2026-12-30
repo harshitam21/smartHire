@@ -108,6 +108,7 @@ def mock_llm_providers(request, monkeypatch):
         candidate_summary=None,
         num_questions: int = 5,
         interview_source: str = "role_based",
+        previous_questions=None,
     ):
         itype = (interview_type or "technical").lower()
         source_kind = "resume_based" if (interview_source or "").lower() == "resume_based" else "role_based"
