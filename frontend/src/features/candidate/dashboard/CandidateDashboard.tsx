@@ -57,10 +57,7 @@ export default function CandidateDashboard() {
     <div className="space-y-8">
       <div className="bg-gradient-to-r from-[#ff6b00] via-[#f25c05] to-[#ea580c] rounded-3xl p-8 text-white shadow-xl shadow-orange-500/15 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
         <div className="space-y-2 max-w-2xl">
-          <h1 className="text-3xl font-extrabold tracking-tight">Welcome back, {user?.full_name}!</h1>
-          <p className="text-sm sm:text-base text-orange-50 leading-relaxed">
-            Practice realistic voice &amp; video interviews tailored to your resume, track improvement across attempts, and export evaluation reports.
-          </p>
+          <h1 className="text-3xl font-extrabold tracking-tight">Welcome back, {user?.full_name}</h1>
           <div className="pt-2 flex flex-wrap gap-3">
             <Link
               to="/candidate/interviews"
@@ -73,7 +70,7 @@ export default function CandidateDashboard() {
               className="px-5 py-2.5 bg-white/15 hover:bg-white/25 text-white font-semibold text-sm rounded-xl border border-white/25 transition inline-flex items-center gap-2"
             >
               <FileText className="h-4 w-4" />
-              {latestResume ? 'Manage Resume & Skills' : 'Upload Resume'}
+              {latestResume ? 'Manage Resume' : 'Upload Resume'}
             </Link>
           </div>
         </div>
@@ -91,34 +88,30 @@ export default function CandidateDashboard() {
         <MetricCard
           icon={FileText}
           iconBgClass="bg-[#fff3e8] text-[#ff6b00]"
-          label="Uploaded Resumes"
+          label="Resumes"
           value={resumes.length}
-          subtitle="Manage resumes →"
-          subtitleClass="text-[#ea580c]"
           onClick={() => navigate('/candidate/resume')}
         />
         <MetricCard
           icon={Video}
           iconBgClass="bg-[#f0ecff] text-violet-600"
-          label="Mock Interviews"
+          label="Interviews"
           value={sessions.length}
-          subtitle={`${completedSessions.length} evaluated →`}
+          subtitle={`${completedSessions.length} evaluated`}
           subtitleClass="text-violet-600"
           onClick={() => navigate('/candidate/interviews')}
         />
         <MetricCard
           icon={TrendingUp}
           iconBgClass="bg-emerald-50 text-emerald-600"
-          label="Average Score"
+          label="Avg Score"
           value={`${avgOverall}%`}
-          subtitle="Across completed rounds"
         />
         <MetricCard
           icon={Award}
           iconBgClass="bg-amber-50 text-amber-600"
-          label="Extracted Skills"
+          label="Skills"
           value={latestResume ? latestResume.skills.length : 0}
-          subtitle="Synced to question AI"
           onClick={() => navigate('/candidate/resume')}
         />
       </div>
@@ -137,10 +130,7 @@ export default function CandidateDashboard() {
 
         <div className="lg:col-span-7 card space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-            <div>
-              <h2 className="text-xl font-bold text-slate-900">Your Interview Sessions</h2>
-              <p className="text-xs text-slate-500">Filter by status or launch straight into a room</p>
-            </div>
+            <h2 className="text-xl font-bold text-slate-900">Interview Sessions</h2>
             <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
               {(['all', 'pending', 'completed'] as const).map((tab) => (
                 <button

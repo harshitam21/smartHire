@@ -65,11 +65,8 @@ export default function UserManagement() {
         <div>
           <h1 className="text-3xl font-extrabold text-slate-900 flex items-center gap-2.5">
             <Users className="h-7 w-7 text-[#ff6b00]" />
-            User &amp; Role Management
+            Users
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Control platform access, filter accounts by role, and toggle active status.
-          </p>
         </div>
 
         <div className="flex flex-wrap gap-3 text-xs font-semibold">

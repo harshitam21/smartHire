@@ -24,8 +24,7 @@ export default function SpeakerCheckCard({
               <Volume2 className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">3. Speaker Check</h2>
-              <p className="text-xs text-slate-500">AI interviewer voice playback</p>
+              <h2 className="text-base font-bold text-slate-900">3. Speaker</h2>
             </div>
           </div>
           <span
@@ -33,13 +32,9 @@ export default function SpeakerCheckCard({
               speakerConfirmed ? 'badge-green' : speakerTested ? 'badge-blue' : 'badge-yellow'
             }`}
           >
-            {speakerConfirmed ? 'Verified' : speakerTested ? 'Confirm Audio' : 'Not Tested'}
+            {speakerConfirmed ? 'Verified' : speakerTested ? 'Confirm' : 'Not Tested'}
           </span>
         </div>
-
-        <p className="text-xs text-slate-600 leading-relaxed bg-[#f7f8fa] p-3 rounded-xl border border-slate-200/80">
-          Play the test chime to ensure your speakers or headphones can hear the AI interviewer clearly.
-        </p>
       </div>
 
       <div className="flex flex-col gap-2">

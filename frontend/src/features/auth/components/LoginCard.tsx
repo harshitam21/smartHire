@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Eye, EyeOff, Loader2, LogIn } from 'lucide-react';
+import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import api from '../../../lib/api';
 import { useAuthStore } from '../../../store/authStore';
 import toast from 'react-hot-toast';
@@ -70,14 +70,7 @@ export default function LoginCard({
   return (
     <div className={`bg-white rounded-2xl border border-slate-200 p-6 sm:p-7 shadow-xl shadow-slate-200/60 ${className}`}>
       <div className="mb-5">
-        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#ff6b00] mb-1">
-          <LogIn className="h-3.5 w-3.5" />
-          Workspace Sign In
-        </div>
-        <h3 className="text-xl font-bold text-slate-900">Sign in to SmartHire AI</h3>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Access Candidate, Recruiter, or Admin portals directly.
-        </p>
+        <h3 className="text-xl font-bold text-slate-900">Sign In</h3>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -138,13 +131,12 @@ export default function LoginCard({
           <GoogleAuthButton mode="signin" />
         </div>
       ) : (
-        <p className="mt-4 text-[11px] text-center text-slate-500 bg-slate-50 border border-slate-200/80 rounded-xl py-2 px-3">
-          Google sign-in is disabled for Recruiter and Admin accounts.
+        <p className="mt-4 text-[11px] text-center text-slate-500">
+          Use email and password for Recruiter or Admin accounts.
         </p>
       )}
 
       <div className="mt-5">
-        <p className="text-xs text-slate-500 text-center mb-2">Quick Demo Access</p>
         <div className="grid grid-cols-3 gap-2">
           {DEMO_ACCOUNTS.map((acc) => (
             <button
@@ -153,7 +145,7 @@ export default function LoginCard({
               onClick={() => fillDemo(acc)}
               className="text-xs py-1.5 px-2 border border-slate-200 rounded-lg hover:bg-slate-50 text-slate-600 font-medium transition-colors"
             >
-              {acc.label}
+              {acc.label.replace('Demo ', '')}
             </button>
           ))}
         </div>

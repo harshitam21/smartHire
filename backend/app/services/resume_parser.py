@@ -874,11 +874,13 @@ def _fallback_parse_resume(raw_text: str) -> Dict[str, Any]:
 
 
 def parse_resume(file_path: str) -> Dict[str, Any]:
-    """Complete hybrid resume extraction workflow (Gemini/Groq structured parse + deterministic fallback)."""
+    """Complete hybrid resume extraction workflow (Gemini/Groq required; deterministic baseline only normalizes)."""
     raw_text = extract_text_from_file(file_path)
-    fallback = _fallback_parse_resume(raw_text)
+    baseline = _fallback_parse_resume(raw_text)
 
     ai_parsed = _parse_resume_with_gemini(raw_text, pdf_path=file_path) or _parse_resume_with_groq(raw_text)
-    if ai_parsed:
-        return _normalize_gemini_result(ai_parsed, fallback)
-    return fallback
+    if not ai_parsed:
+        raise RuntimeError(
+            "Resume parsing failed: Gemini or Groq API key must be configured and reachable."
+        )
+    return _normalize_gemini_result(ai_parsed, baseline)

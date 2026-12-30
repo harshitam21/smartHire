@@ -188,7 +188,7 @@ _BLAME_SHIFT_CUES = {"fault", "blamed", "they", "unfairly", "whatever", "not", "
 INTERVIEW_TYPE_CONFIG: Dict[str, Dict[str, Any]] = {
     "technical": {
         "mode": "question_based",
-        "mode_label": "Question-Based Technical",
+        "mode_label": "Technical",
         "weights": {"technical": 0.45, "communication": 0.25, "confidence": 0.15, "professionalism": 0.15},
         "labels": {
             "technical": "Technical Depth",
@@ -208,7 +208,7 @@ INTERVIEW_TYPE_CONFIG: Dict[str, Dict[str, Any]] = {
     },
     "aptitude": {
         "mode": "question_based",
-        "mode_label": "Question-Based Aptitude",
+        "mode_label": "Aptitude",
         "weights": {"technical": 0.50, "communication": 0.20, "confidence": 0.15, "professionalism": 0.15},
         "labels": {
             "technical": "Analytical Accuracy",
@@ -228,7 +228,7 @@ INTERVIEW_TYPE_CONFIG: Dict[str, Dict[str, Any]] = {
     },
     "hr": {
         "mode": "conversational",
-        "mode_label": "Conversational HR (Personality & Ethics)",
+        "mode_label": "HR (Personality & Ethics)",
         "weights": {"technical": 0.20, "communication": 0.35, "confidence": 0.20, "professionalism": 0.25},
         "labels": {
             "technical": "Ethics & Values Alignment",
@@ -248,7 +248,7 @@ INTERVIEW_TYPE_CONFIG: Dict[str, Dict[str, Any]] = {
     },
     "behavioral": {
         "mode": "conversational",
-        "mode_label": "Conversational Behavioral (Personality & Ethics)",
+        "mode_label": "Behavioral (Personality & Ethics)",
         "weights": {"technical": 0.20, "communication": 0.30, "confidence": 0.25, "professionalism": 0.25},
         "labels": {
             "technical": "Ethical Integrity & Action",
@@ -268,7 +268,7 @@ INTERVIEW_TYPE_CONFIG: Dict[str, Dict[str, Any]] = {
     },
     "comprehensive": {
         "mode": "mixed",
-        "mode_label": "Comprehensive Multi-Signal",
+        "mode_label": "Comprehensive",
         "weights": {"technical": 0.30, "communication": 0.30, "confidence": 0.25, "professionalism": 0.15},
         "labels": {
             "technical": "Technical & Execution",
@@ -363,6 +363,10 @@ def _evaluate_answers_semantically(
     parsed: Optional[Dict[str, Any]] = None
 
     groq_key = os.getenv("GROQ_API_KEY") or getattr(settings, "GROQ_API_KEY", "")
+    gemini_key = settings.GEMINI_API_KEY or os.getenv("GEMINI_API_KEY", "")
+    if not groq_key and not gemini_key:
+        raise RuntimeError("Answer evaluation requires GEMINI_API_KEY or GROQ_API_KEY to be configured.")
+
     if groq_key:
         try:
             resp = httpx.post(
@@ -383,10 +387,9 @@ def _evaluate_answers_semantically(
             content = resp.json()["choices"][0]["message"]["content"]
             parsed = json.loads(content)
         except Exception as exc:
-            logger.warning("Groq semantic evaluation failed, checking fallback: %s", exc)
+            logger.warning("Groq semantic evaluation failed: %s", exc)
             parsed = None
 
-    gemini_key = settings.GEMINI_API_KEY or os.getenv("GEMINI_API_KEY", "")
     if parsed is None and gemini_key:
         try:
             url = (
@@ -408,11 +411,11 @@ def _evaluate_answers_semantically(
             text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
             parsed = json.loads(text)
         except Exception as exc:
-            logger.warning("Gemini semantic evaluation failed, using local fallback: %s", exc)
+            logger.warning("Gemini semantic evaluation failed: %s", exc)
             parsed = None
 
     if not isinstance(parsed, dict):
-        return {}
+        raise RuntimeError("LLM answer evaluation failed across all configured providers.")
 
     eval_map: Dict[int, Dict[str, Any]] = {}
     for entry in parsed.get("evaluations") or []:
@@ -815,7 +818,7 @@ def _compute_type_metrics(
             {"label": "Ethical Integrity & Values", "value": f"{pe.get('ethics_integrity_score', avg_scores['technical'])}%"},
             {"label": "Empathy & Interpersonal EQ", "value": f"{pe.get('empathy_eq_score', avg_scores['communication'])}%"},
             {"label": "Accountability & Humility", "value": f"{pe.get('accountability_ownership_score', avg_scores['professionalism'])}%"},
-            {"label": "Conversational Composure", "value": f"{avg_scores['confidence']}% ({wpm_disp})"},
+            {"label": "Composure", "value": f"{avg_scores['confidence']}% ({wpm_disp})"},
         ]
     elif itype == "behavioral":
         star_pct = _star_coverage_pct(answered_texts)
@@ -959,6 +962,8 @@ def compute_session_scores(
                 guardrail_by_q[q_id] = merged_flags
                 for fl in merged_flags:
                     guardrail_counts[fl] = guardrail_counts.get(fl, 0) + 1
+            if "prompt_injection_attempt" in merged_flags or "inappropriate_content" in merged_flags:
+                continue
             answered_items.append({
                 "question_id": q_id,
                 "question": q.get("question", ""),
@@ -1046,15 +1051,7 @@ def compute_session_scores(
             eval_method = "semantic_ai"
             eval_summary = sem.get("reasoning") or "Evaluated semantically based on conceptual understanding and clarity."
         else:
-            t_score = _score_technical_for_question(answer_text, expected_kw, q.get("question", ""))
-            c_score = _score_communication_for_question(answer_text)
-            p_score = _score_professionalism_for_question(duration, time_limit, answer_text)
-            eval_method = "heuristic_fallback"
-            eval_summary = (
-                "Non-substantive or dismissive response detected; no substantive evidence provided."
-                if is_non_substantive
-                else "Evaluated on reasoning structure, explanation depth, and domain relevance."
-            )
+            raise RuntimeError(f"LLM evaluation did not return scores for question {q_id}.")
 
         wc = _word_count(answer_text)
         content_avg = (t_score + c_score + p_score) / 3.0

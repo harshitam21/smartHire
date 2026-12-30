@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Upload, FileText, CheckCircle2, Trash2, Loader2, Sparkles, Briefcase, GraduationCap, Code, RefreshCw } from 'lucide-react';
+import { Upload, FileText, Trash2, Loader2, Briefcase, GraduationCap, Code, RefreshCw } from 'lucide-react';
 import api from '../../../lib/api';
 import toast from 'react-hot-toast';
 import type { Resume } from '../../../types';
@@ -83,10 +83,8 @@ export default function ResumeManager() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Resume & Skill Intelligence</h1>
-          <p className="text-sm text-gray-500">
-            Upload your resume (PDF, DOCX, or TXT) to automatically extract skills, experience, and generate interview readiness insights.
-          </p>
+          <h1 className="text-2xl font-bold text-gray-900">Resume</h1>
+          <p className="text-sm text-gray-500">PDF, DOCX, or TXT</p>
         </div>
 
         <div>
@@ -120,9 +118,9 @@ export default function ResumeManager() {
       ) : resumes.length === 0 ? (
         <div className="card text-center py-16">
           <FileText className="h-16 w-16 text-gray-300 mx-auto mb-4" />
-          <h3 className="text-lg font-bold text-gray-800">No Resumes Uploaded Yet</h3>
+          <h3 className="text-lg font-bold text-gray-800">No resumes yet</h3>
           <p className="text-sm text-gray-500 max-w-md mx-auto mt-1 mb-6">
-            Upload your PDF, DOCX, or Text resume to trigger automated AI skill parsing, tech stack detection, and interview profile generation.
+            Upload a PDF, DOCX, or TXT resume to get started.
           </p>
           <label className="btn-primary cursor-pointer inline-flex items-center gap-2">
             <Upload className="h-4 w-4" />
@@ -176,9 +174,8 @@ export default function ResumeManager() {
               {/* Summary card */}
               <div className="card space-y-4">
                 <div className="flex items-center justify-between gap-2 border-b pb-3">
-                  <div className="flex items-center gap-2 text-primary-700 font-semibold text-lg">
-                    <Sparkles className="h-5 w-5 text-primary-600" />
-                    AI-Generated Profile Summary
+                  <div className="text-primary-700 font-semibold text-lg">
+                    Summary
                   </div>
                   <button
                     onClick={() => handleReparse(selectedResume.id)}
@@ -199,7 +196,7 @@ export default function ResumeManager() {
               <div className="card space-y-4">
                 <div className="flex items-center gap-2 text-gray-900 font-bold text-lg border-b pb-3">
                   <Code className="h-5 w-5 text-purple-600" />
-                  Extracted Skills & Technologies ({selectedResume.skills.length})
+                  Skills ({selectedResume.skills.length})
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {selectedResume.skills.map((skill, i) => (
@@ -212,7 +209,7 @@ export default function ResumeManager() {
                 {selectedResume.technologies.length > 0 && (
                   <div className="pt-3 border-t">
                     <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
-                      Core Frameworks & Stacks
+                      Frameworks
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {selectedResume.technologies.map((tech, i) => (
@@ -230,20 +227,19 @@ export default function ResumeManager() {
                 <div className="card space-y-3">
                   <div className="flex items-center gap-2 text-gray-900 font-bold border-b pb-2">
                     <Briefcase className="h-4 w-4 text-emerald-600" />
-                    Experience Analysis
+                    Experience
                   </div>
                   <div>
                     <span className="text-2xl font-extrabold text-emerald-600">
                       {selectedResume.experience_years}
                     </span>
-                    <span className="text-sm text-gray-500 ml-1.5 font-medium">Estimated Years Experience</span>
+                    <span className="text-sm text-gray-500 ml-1.5 font-medium">yrs</span>
                   </div>
 
                   {selectedResume.experience_details.length > 0 ? (
                     <ul className="space-y-2 pt-2">
                       {selectedResume.experience_details.map((d, i) => (
-                        <li key={i} className="text-xs text-gray-600 flex items-start gap-1.5">
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 mt-0.5 flex-shrink-0" />
+                        <li key={i} className="text-xs text-gray-600">
                           <div>
                             <span className="font-semibold text-gray-800">{d.role}</span>
                             {d.company && <span className="text-gray-600"> • {d.company}</span>}
@@ -267,7 +263,7 @@ export default function ResumeManager() {
                 <div className="card space-y-3">
                   <div className="flex items-center gap-2 text-gray-900 font-bold border-b pb-2">
                     <GraduationCap className="h-4 w-4 text-violet-600" />
-                    Education Analysis
+                    Education
                   </div>
                   {selectedResume.education.length > 0 ? (
                     <div className="space-y-2">

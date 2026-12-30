@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Award, Download, FileText, History, Play, Printer, Video } from 'lucide-react';
+import { Award, Download, History, Play, Printer, Video } from 'lucide-react';
 import { formatClockTime } from '../../../../lib/utils';
 import type { InterviewSession } from '../../../../types';
 
@@ -8,7 +8,6 @@ interface CompletedSummaryCardProps {
   recordedVideoUrl: string | null;
   recordingSeconds: number;
   isReattempting: boolean;
-  onDownloadReport: (format: 'html' | 'json') => void;
   onDownloadRecording: () => void;
   onReattempt: () => void;
 }
@@ -18,7 +17,6 @@ export default function CompletedSummaryCard({
   recordedVideoUrl,
   recordingSeconds,
   isReattempting,
-  onDownloadReport,
   onDownloadRecording,
   onReattempt,
 }: CompletedSummaryCardProps) {
@@ -51,7 +49,7 @@ export default function CompletedSummaryCard({
       </div>
       <div className="text-sm text-emerald-900 space-y-1">
         <div>
-          Overall Candidate Performance Score:{' '}
+          Overall Score:{' '}
           <span className="text-xl font-extrabold text-emerald-700">{session.overall_score}%</span>
         </div>
         {session.detailed_metrics?.scoring_breakdown?.formula && (
@@ -301,20 +299,14 @@ export default function CompletedSummaryCard({
       )}
 
       <div className="pt-2 flex flex-wrap items-center gap-2.5 no-print">
-        <button type="button" onClick={() => onDownloadReport('html')} className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5">
-          <Download className="h-3.5 w-3.5" /> Save Report (HTML)
-        </button>
-        <button type="button" onClick={() => onDownloadReport('json')} className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5">
-          <FileText className="h-3.5 w-3.5" /> Export JSON
-        </button>
-        <button type="button" onClick={() => window.print()} className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5">
-          <Printer className="h-3.5 w-3.5" /> Print / Save PDF
-        </button>
+        <Link to={`/candidate/interviews/${session.id}/report`} className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5">
+          <Printer className="h-3.5 w-3.5" /> View &amp; Save PDF
+        </Link>
         <button type="button" onClick={onReattempt} disabled={isReattempting} className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5">
-          <Play className="h-3.5 w-3.5" /> {isReattempting ? 'Resetting...' : 'Reattempt Interview'}
+          <Play className="h-3.5 w-3.5" /> {isReattempting ? 'Resetting...' : 'Reattempt'}
         </button>
         <Link to="/candidate/interviews" className="btn-primary text-xs py-2 px-4 inline-flex items-center gap-1.5">
-          Return to Session Dashboard
+          Back to Interviews
         </Link>
       </div>
     </div>

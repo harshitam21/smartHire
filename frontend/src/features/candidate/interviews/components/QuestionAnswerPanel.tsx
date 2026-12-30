@@ -36,7 +36,7 @@ export default function QuestionAnswerPanel(props: QuestionAnswerPanelProps) {
     <div className="space-y-3">
       <div className="flex flex-wrap justify-between items-center gap-2">
         <label className="text-xs font-bold uppercase tracking-wider text-gray-600">
-          Candidate Spoken or Typed Response
+          Your Answer
         </label>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {props.sessionStatus === 'in_progress' && (
@@ -83,12 +83,10 @@ export default function QuestionAnswerPanel(props: QuestionAnswerPanelProps) {
         disabled={props.sessionStatus === 'pending' || props.isSubmitting}
         placeholder={
           props.sessionStatus === 'pending'
-            ? 'Complete pre-flight checks to unlock audio/video recording.'
+            ? 'Complete system check first.'
             : props.isConversational
-            ? 'Speak naturally with your AI interviewer — your spoken conversation is transcribed here...'
-            : props.interviewType === 'aptitude'
-            ? 'Explain your logical steps and calculations clearly (voice dictation or typed)...'
-            : 'Speak or write your technical reasoning and architecture trade-offs here...'
+            ? 'Speak or type your answer...'
+            : 'Explain your answer here...'
         }
         className="input-field w-full font-sans text-sm focus:ring-2 focus:ring-brand-500"
         value={props.answerText}
@@ -113,14 +111,12 @@ export default function QuestionAnswerPanel(props: QuestionAnswerPanelProps) {
           />
           <span>
             {props.isRecordingAudio
-              ? 'Listening to you speak...'
+              ? 'Listening...'
               : props.isTranscribing
-              ? 'Transcribing your response...'
+              ? 'Transcribing...'
               : props.isAiReplying
-              ? 'AI Interviewer is responding...'
-              : props.isConversational
-              ? 'Conversational AI interviewer active — speaks back with follow-ups'
-              : 'Question-based mode — AI evaluator listens & gives feedback (no follow-ups)'}
+              ? 'AI responding...'
+              : 'Ready'}
           </span>
         </div>
       )}
@@ -147,7 +143,7 @@ export default function QuestionAnswerPanel(props: QuestionAnswerPanelProps) {
       {props.isQuestionAnswered && (
         <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 px-3 py-2 rounded-lg border border-emerald-200">
           <CheckCircle className="h-4 w-4 text-emerald-600 flex-shrink-0" />
-          <span>You have recorded a response for this question. Submitting again will update your answer.</span>
+          <span>Saved</span>
         </div>
       )}
 
@@ -158,7 +154,7 @@ export default function QuestionAnswerPanel(props: QuestionAnswerPanelProps) {
           onClick={props.onPreviousQuestion}
           className="btn-secondary text-xs py-2 px-3 flex items-center gap-1"
         >
-          <ArrowLeft className="h-3.5 w-3.5" /> Previous Question
+          <ArrowLeft className="h-3.5 w-3.5" /> Previous
         </button>
 
         <div className="flex items-center gap-2">
@@ -169,7 +165,7 @@ export default function QuestionAnswerPanel(props: QuestionAnswerPanelProps) {
             className="btn-primary text-xs py-2 px-4 flex items-center gap-1.5"
           >
             <Send className="h-3.5 w-3.5" />
-            {props.isSubmitting ? 'Recording...' : 'Submit & Next Question'}
+            {props.isSubmitting ? 'Saving...' : 'Submit'}
           </button>
 
           {props.currentQuestionIndex < props.totalQuestions - 1 && (

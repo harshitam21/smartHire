@@ -12,6 +12,7 @@ import ResumeManager from './features/candidate/resume/ResumeManager';
 import InterviewList from './features/candidate/interviews/pages/InterviewList';
 import PreFlightCheck from './features/candidate/preflight/PreFlightCheck';
 import InterviewRoom from './features/candidate/interviews/pages/InterviewRoom';
+import InterviewReportPage from './features/candidate/interviews/pages/InterviewReportPage';
 
 import RecruiterDashboard from './features/recruiter/pages/RecruiterDashboard';
 import CandidateList from './features/recruiter/pages/CandidateList';
@@ -24,8 +25,8 @@ import SystemSettings from './features/admin/pages/SystemSettings';
 import { useAuthStore } from './store/authStore';
 
 function RootRedirect() {
-  const { isAuthenticated, user } = useAuthStore();
-  if (!isAuthenticated || !user) return <LandingPage />;
+  const { isAuthenticated, user, token } = useAuthStore();
+  if (!isAuthenticated || !user || !token) return <LandingPage />;
   if (user.role === 'admin') return <Navigate to="/admin/dashboard" replace />;
   if (user.role === 'recruiter') return <Navigate to="/recruiter/dashboard" replace />;
   return <Navigate to="/candidate/dashboard" replace />;
@@ -70,6 +71,14 @@ export default function App() {
           element={
             <ProtectedRoute allowedRoles={['candidate']}>
               <Layout><PreFlightCheck /></Layout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/candidate/interviews/:sessionId/report"
+          element={
+            <ProtectedRoute allowedRoles={['candidate', 'recruiter', 'admin']}>
+              <Layout><InterviewReportPage /></Layout>
             </ProtectedRoute>
           }
         />

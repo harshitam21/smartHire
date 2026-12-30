@@ -22,12 +22,20 @@ export const useAuthStore = create<AuthState>()(
       },
       clearAuth: () => {
         localStorage.removeItem('access_token');
+        localStorage.removeItem('user');
         set({ user: null, token: null, isAuthenticated: false });
       },
     }),
     {
       name: 'smarthire-auth',
       partialize: (state) => ({ user: state.user, token: state.token, isAuthenticated: state.isAuthenticated }),
+      onRehydrateStorage: () => (state) => {
+        if (!state) return;
+        const storedToken = localStorage.getItem('access_token');
+        if (state.isAuthenticated && (!storedToken || !state.token || !state.user)) {
+          state.clearAuth();
+        }
+      },
     }
   )
 );

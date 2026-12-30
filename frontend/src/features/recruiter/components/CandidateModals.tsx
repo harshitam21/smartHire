@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Download, Eye, History } from 'lucide-react';
+import { Eye, History, Printer } from 'lucide-react';
 import Modal from '../../../components/ui/Modal';
 import { StatusBadge } from '../../../components/ui/StatusBadge';
 import type { DifficultyLevel, InterviewSession, InterviewTemplate, InterviewType, Resume, User } from '../../../types';
@@ -80,7 +80,7 @@ export function CandidateDetailsModal({
                     onClick={() => onDownloadReport(s.id)}
                     className="btn-primary text-xs py-1 px-2.5 flex items-center gap-1"
                   >
-                    <Download className="h-3.5 w-3.5" /> Save Report
+                    <Printer className="h-3.5 w-3.5" /> PDF
                   </button>
                 )}
               </div>
@@ -233,7 +233,7 @@ export function AssignSessionModal({
             value={templateId || ''}
             onChange={(e) => setTemplateId(e.target.value ? Number(e.target.value) : undefined)}
           >
-            <option value="">Auto-generate AI questions from resume</option>
+            <option value="">Auto-generate by role</option>
             {templates.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.title} ({t.difficulty})

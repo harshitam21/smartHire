@@ -87,7 +87,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-[#f7f8fa] flex flex-col">
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/70 shadow-[0_2px_12px_-4px_rgba(17,24,39,0.05)]">
+      <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/70 shadow-[0_2px_12px_-4px_rgba(17,24,39,0.05)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="h-[72px] flex items-center justify-between gap-4">
             {/* Brand + Portal Pill */}

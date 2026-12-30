@@ -67,10 +67,7 @@ export default function SystemSettings() {
     <div className="space-y-8">
       <div className="bg-white rounded-3xl border border-slate-200 p-7 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-extrabold text-slate-900">Platform &amp; AI Configuration</h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Tune scoring rubric weight allocations and active AI pipeline providers.
-          </p>
+          <h1 className="text-3xl font-extrabold text-slate-900">Settings</h1>
         </div>
 
         <div className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold border ${
@@ -89,19 +86,16 @@ export default function SystemSettings() {
           <div className="flex items-center justify-between border-b border-slate-100 pb-4">
             <div className="flex items-center gap-2 text-slate-900 font-bold text-lg">
               <Sliders className="h-5 w-5 text-[#ff6b00]" />
-              Evaluation Rubric Weights
+              Rubric Weights
             </div>
             <button
               type="button"
               onClick={() => setSettings({ ...settings, scoring_weights: DEFAULT_WEIGHTS })}
               className="btn-secondary text-xs py-1.5 px-3 inline-flex items-center gap-1"
             >
-              <RotateCcw className="h-3.5 w-3.5" /> Reset Defaults
+              <RotateCcw className="h-3.5 w-3.5" /> Reset
             </button>
           </div>
-          <p className="text-xs text-slate-500">
-            Adjust how each assessment pillar contributes to the 0–100 composite candidate score.
-          </p>
 
           <div className="space-y-4">
             {[
@@ -142,13 +136,13 @@ export default function SystemSettings() {
           <div className="space-y-5">
             <div className="flex items-center gap-2 text-slate-900 font-bold text-lg border-b border-slate-100 pb-4">
               <Cpu className="h-5 w-5 text-violet-600" />
-              AI Pipeline Configurations
+              AI Providers
             </div>
 
             <div className="space-y-4">
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                  Speech-to-Text Transcription Engine
+                  Speech-to-Text
                 </label>
                 <select
                   className="input-field"
@@ -160,15 +154,15 @@ export default function SystemSettings() {
                     })
                   }
                 >
-                  <option value="whisper">Groq / Whisper Large v3 Turbo (Real-time ASR)</option>
+                  <option value="whisper">Groq Whisper Large v3 Turbo</option>
                   <option value="deepgram">Deepgram Nova-2</option>
-                  <option value="google_speech">Gemini Multimodal Audio Fallback</option>
+                  <option value="google_speech">Gemini Audio</option>
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                  Vision &amp; Attention Monitoring Service
+                  Vision
                 </label>
                 <select
                   className="input-field"
@@ -180,15 +174,15 @@ export default function SystemSettings() {
                     })
                   }
                 >
-                  <option value="mediapipe">Google MediaPipe FaceLandmarker &amp; Iris Tracking</option>
-                  <option value="deepface">DeepFace Emotion Recognition</option>
-                  <option value="opencv">OpenCV Landmark Tracker</option>
+                  <option value="mediapipe">MediaPipe</option>
+                  <option value="deepface">DeepFace</option>
+                  <option value="opencv">OpenCV</option>
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                  Question Generation &amp; Assessment LLM
+                  LLM Engine
                 </label>
                 <select
                   className="input-field"

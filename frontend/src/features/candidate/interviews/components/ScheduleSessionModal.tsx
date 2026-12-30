@@ -62,11 +62,11 @@ export default function ScheduleSessionModal({
               value={interviewType}
               onChange={(e) => setInterviewType(e.target.value as InterviewType)}
             >
-              <option value="technical">Technical (Question-Based)</option>
-              <option value="aptitude">Aptitude &amp; Logic (Question-Based)</option>
-              <option value="behavioral">Behavioral STAR (Conversational)</option>
-              <option value="hr">HR Round (Conversational)</option>
-              <option value="comprehensive">Comprehensive (Mixed)</option>
+              <option value="technical">Technical</option>
+              <option value="aptitude">Aptitude &amp; Logic</option>
+              <option value="behavioral">Behavioral</option>
+              <option value="hr">HR</option>
+              <option value="comprehensive">Comprehensive</option>
             </select>
           </div>
           <div>
@@ -91,7 +91,7 @@ export default function ScheduleSessionModal({
             value={selectedTemplateId || ''}
             onChange={(e) => setSelectedTemplateId(e.target.value ? Number(e.target.value) : undefined)}
           >
-            <option value="">Default General Technical Template</option>
+            <option value="">Auto-generate by role</option>
             {templates.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.title} ({t.domain} - {t.difficulty})

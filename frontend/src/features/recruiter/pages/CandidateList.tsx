@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Award, BarChart3, Building, CheckSquare, Mail, Phone, Plus, Search } from 'lucide-react';
 import api from '../../../lib/api';
-import { downloadSessionReport, isEvaluatedSession } from '../../../lib/utils';
+import { isEvaluatedSession } from '../../../lib/utils';
 import toast from 'react-hot-toast';
 import LoadingSpinner from '../../../components/ui/LoadingSpinner';
 import { AssignSessionModal, CandidateCompareModal, CandidateDetailsModal } from '../components/CandidateModals';
 import type { DifficultyLevel, InterviewSession, InterviewTemplate, InterviewType, Resume, User } from '../../../types';
 
 export default function CandidateList() {
+  const navigate = useNavigate();
   const [candidates, setCandidates] = useState<User[]>([]);
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [sessions, setSessions] = useState<InterviewSession[]>([]);
@@ -109,10 +111,7 @@ export default function CandidateList() {
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Candidate Directory &amp; Analytics</h1>
-          <p className="text-sm text-gray-500">
-            Review verified skills, inspect interview reports, assign mock rounds, and compare candidate performance.
-          </p>
+          <h1 className="text-2xl font-bold text-gray-900">Candidates</h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -231,7 +230,7 @@ export default function CandidateList() {
         resumes={selectedCandidate ? getCandidateResumes(selectedCandidate.id) : []}
         sessions={selectedCandidate ? getCandidateSessions(selectedCandidate.id) : []}
         onClose={() => setSelectedCandidate(null)}
-        onDownloadReport={(id) => downloadSessionReport(id, 'html', 'Report downloaded!')}
+        onDownloadReport={(id) => navigate(`/candidate/interviews/${id}/report`)}
       />
 
       <CandidateCompareModal

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Download, Eye, FileText, History, Mic, Printer, Video } from 'lucide-react';
+import { ArrowLeft, Download, Eye, History, Mic, Printer, Video } from 'lucide-react';
 import { StatusBadge } from '../../../../components/ui/StatusBadge';
 import { formatClockTime } from '../../../../lib/utils';
 import type { InterviewQuestion, InterviewSession } from '../../../../types';
@@ -8,7 +8,6 @@ interface ReviewerInsightsViewProps {
   session: InterviewSession;
   userRole?: string;
   recordedVideoUrl?: string | null;
-  onDownloadReport: (format: 'html' | 'json') => void;
   onDownloadRecording: () => void;
 }
 
@@ -16,7 +15,6 @@ export default function ReviewerInsightsView({
   session,
   userRole,
   recordedVideoUrl,
-  onDownloadReport,
   onDownloadRecording,
 }: ReviewerInsightsViewProps) {
   const questions: InterviewQuestion[] = session.questions || [];
@@ -64,18 +62,12 @@ export default function ReviewerInsightsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 no-print">
-          <button type="button" onClick={() => onDownloadReport('html')} className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5">
-            <Download className="h-3.5 w-3.5" /> Save Report (HTML)
-          </button>
-          <button type="button" onClick={() => onDownloadReport('json')} className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5">
-            <FileText className="h-3.5 w-3.5" /> Export JSON
-          </button>
-          <button type="button" onClick={() => window.print()} className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5">
-            <Printer className="h-3.5 w-3.5" /> Print / PDF
-          </button>
+          <Link to={`/candidate/interviews/${session.id}/report`} className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5">
+            <Printer className="h-3.5 w-3.5" /> View &amp; Save PDF
+          </Link>
           {session.has_recording && (
             <button type="button" onClick={onDownloadRecording} className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5">
-              <Video className="h-3.5 w-3.5" /> Download Recording
+              <Video className="h-3.5 w-3.5" /> Video
             </button>
           )}
           <StatusBadge status={session.status} className="text-xs ml-2" />

@@ -289,16 +289,12 @@ export default function PreFlightCheck() {
             <span className="badge-blue text-xs uppercase">{session.interview_type} Round</span>
             <span className="badge-gray text-xs uppercase">{session.difficulty} Level</span>
           </div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Pre-Flight System Check — {session.title}</h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Verify Camera, Microphone, Speaker, Network, and Fullscreen mode before starting your interview.
-          </p>
+          <h1 className="text-2xl font-extrabold text-slate-900">{session.title}</h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="px-4 py-2 rounded-2xl bg-[#f7f8fa] border border-slate-200 text-xs font-bold text-slate-700">
-            Readiness:{' '}
-            <span className={allChecksPassed ? 'text-emerald-600' : 'text-[#ff6b00]'}>{passedCount} / 5 Passed</span>
+            <span className={allChecksPassed ? 'text-emerald-600' : 'text-[#ff6b00]'}>{passedCount}/5 Ready</span>
           </div>
           <button
             type="button"

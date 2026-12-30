@@ -64,8 +64,16 @@ async def upload_resume(
     with open(file_path, "wb") as f:
         f.write(contents)
 
-    # Parse and extract skills & metadata
-    parsed_data = parse_resume(file_path)
+    # Parse and extract skills & metadata (clean up uploaded file if LLM parsing fails)
+    try:
+        parsed_data = parse_resume(file_path)
+    except RuntimeError as exc:
+        if os.path.exists(file_path):
+            try:
+                os.remove(file_path)
+            except OSError:
+                pass
+        raise HTTPException(status_code=503, detail=str(exc))
 
     # Save to Database
     resume = Resume(
@@ -171,7 +179,10 @@ def reparse_resume(
     if not resume.file_path or not os.path.exists(resume.file_path):
         raise HTTPException(status_code=404, detail="Original resume file is no longer available on disk")
 
-    parsed_data = parse_resume(resume.file_path)
+    try:
+        parsed_data = parse_resume(resume.file_path)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
     resume.summary = parsed_data["summary"]
     resume.skills = parsed_data["skills"]
     resume.technologies = parsed_data["technologies"]

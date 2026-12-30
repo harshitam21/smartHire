@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Award, CheckCircle2, Clock, Plus, Search, Video } from 'lucide-react';
 import api from '../../../../lib/api';
-import { downloadSessionReport, isEvaluatedSession } from '../../../../lib/utils';
+import { isEvaluatedSession } from '../../../../lib/utils';
 import toast from 'react-hot-toast';
 import LoadingSpinner from '../../../../components/ui/LoadingSpinner';
 import MetricCard from '../../../../components/ui/MetricCard';
@@ -75,10 +75,7 @@ export default function InterviewList() {
     <div className="space-y-8">
       <div className="bg-white rounded-3xl border border-slate-200 p-7 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-extrabold text-slate-900">Mock Interview Sessions</h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Schedule rounds, review AI rubric breakdowns, track reattempts, and download HTML reports.
-          </p>
+          <h1 className="text-3xl font-extrabold text-slate-900">Interviews</h1>
         </div>
         <button
           onClick={() => setShowModal(true)}
@@ -168,7 +165,7 @@ export default function InterviewList() {
             <SessionCard
               key={s.id}
               session={s}
-              onDownloadReport={(id) => downloadSessionReport(id, 'html', 'Report downloaded!')}
+              onDownloadReport={(id) => navigate(`/candidate/interviews/${id}/report`)}
               onReattempt={async (id) => {
                 try {
                   await api.post(`/interviews/sessions/${id}/reattempt`);

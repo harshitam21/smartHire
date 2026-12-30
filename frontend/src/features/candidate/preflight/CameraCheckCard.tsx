@@ -25,7 +25,7 @@ export default function CameraCheckCard({
               <Video className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">1. Camera Check</h2>
+              <h2 className="text-base font-bold text-slate-900">1. Camera</h2>
               <p className="text-xs text-slate-500 truncate max-w-[200px]">{cameraLabel}</p>
             </div>
           </div>
@@ -46,9 +46,7 @@ export default function CameraCheckCard({
           ) : (
             <div className="text-center p-6 space-y-2">
               <Video className="h-10 w-10 text-slate-500 mx-auto" />
-              <p className="text-xs text-slate-300 font-medium">
-                Click below to enable webcam &amp; microphone preview
-              </p>
+              <p className="text-xs text-slate-400 font-medium">Camera off</p>
             </div>
           )}
         </div>

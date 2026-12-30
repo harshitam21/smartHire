@@ -17,8 +17,7 @@ export function NetworkCheckCard({ networkStatus, networkLatencyMs, onRetest }: 
               <Wifi className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">4. Network Check</h2>
-              <p className="text-xs text-slate-500">API &amp; WebRTC latency</p>
+              <h2 className="text-base font-bold text-slate-900">4. Network</h2>
             </div>
           </div>
           <span
@@ -67,18 +66,13 @@ export function FullscreenCheckCard({ isFullscreen, onToggleFullscreen }: Fullsc
               <ShieldCheck className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">5. Fullscreen Check</h2>
-              <p className="text-xs text-slate-500">Proctored assessment view</p>
+              <h2 className="text-base font-bold text-slate-900">5. Fullscreen</h2>
             </div>
           </div>
           <span className={`badge text-xs ${isFullscreen ? 'badge-green' : 'badge-yellow'}`}>
             {isFullscreen ? 'Active' : 'Required'}
           </span>
         </div>
-
-        <p className="text-xs text-slate-600 leading-relaxed bg-[#f7f8fa] p-3 rounded-xl border border-slate-200/80">
-          Enable fullscreen mode so the interview stays distraction-free when you enter the room.
-        </p>
       </div>
 
       <button

@@ -8,9 +8,9 @@ interface ProtectedRouteProps {
 }
 
 export default function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) {
-  const { isAuthenticated, user } = useAuthStore();
+  const { isAuthenticated, user, token } = useAuthStore();
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated || !user || !token) {
     return <Navigate to="/" replace />;
   }
 

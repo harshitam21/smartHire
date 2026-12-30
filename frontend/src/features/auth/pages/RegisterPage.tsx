@@ -46,7 +46,7 @@ export default function RegisterPage() {
             </div>
           </div>
           <h1 className="text-3xl font-bold text-gray-900">SmartHire AI</h1>
-          <p className="text-gray-500 mt-1">Create your account to get started</p>
+          <p className="text-gray-500 mt-1">Create an account</p>
         </div>
 
         <div className="card shadow-xl">
@@ -55,13 +55,13 @@ export default function RegisterPage() {
               <GoogleAuthButton mode="signup" />
               <div className="relative flex items-center">
                 <div className="flex-grow border-t border-slate-200" />
-                <span className="flex-shrink mx-3 text-xs text-slate-400 font-medium">or register with email</span>
+                <span className="flex-shrink mx-3 text-xs text-slate-400 font-medium">or</span>
                 <div className="flex-grow border-t border-slate-200" />
               </div>
             </div>
           ) : (
-            <p className="mb-4 text-xs text-center text-slate-500 bg-slate-50 border border-slate-200 rounded-xl py-2 px-3">
-              Google sign-up is disabled for Recruiter accounts. Please register with your work email and password.
+            <p className="mb-4 text-xs text-center text-slate-500">
+              Use email and password for Recruiter accounts.
             </p>
           )}
 
@@ -85,10 +85,10 @@ export default function RegisterPage() {
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">I am a *</label>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Role *</label>
                 <select className="input-field" value={form.role} onChange={e => setForm({...form, role: e.target.value as UserRole})}>
-                  <option value="candidate">🎓 Candidate (Job Seeker / Student)</option>
-                  <option value="recruiter">💼 Recruiter (HR / Talent Partner)</option>
+                  <option value="candidate">Candidate</option>
+                  <option value="recruiter">Recruiter</option>
                 </select>
               </div>
               <div>

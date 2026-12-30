@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, Award, Download, Eye, FileText, Plus, Search, TrendingUp, Users, Video } from 'lucide-react';
+import { ArrowRight, Award, Eye, FileText, Plus, Printer, Search, TrendingUp, Users, Video } from 'lucide-react';
 import api from '../../../lib/api';
-import { downloadSessionReport, isEvaluatedSession } from '../../../lib/utils';
+import { isEvaluatedSession } from '../../../lib/utils';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../../../store/authStore';
 import LoadingSpinner from '../../../components/ui/LoadingSpinner';
@@ -89,11 +89,8 @@ export default function RecruiterDashboard() {
       <div className="bg-gradient-to-r from-[#ff6b00] via-[#f25c05] to-[#ea580c] rounded-3xl p-8 text-white shadow-xl shadow-orange-500/15 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
         <div className="space-y-2 max-w-2xl">
           <h1 className="text-3xl font-extrabold tracking-tight">
-            {user?.organization || 'Talent Acquisition Portal'}
+            {user?.organization || 'Recruiter Dashboard'}
           </h1>
-          <p className="text-sm sm:text-base text-orange-50 leading-relaxed">
-            Inspect rubric evaluations, rank candidates across rounds, assign interviews, and export comprehensive HTML reports.
-          </p>
         </div>
         <div className="flex flex-wrap gap-3">
           <Link
@@ -117,31 +114,28 @@ export default function RecruiterDashboard() {
           iconBgClass="bg-[#f0ecff] text-violet-600"
           label="Candidates"
           value={candidates.length}
-          subtitle={`${resumes.length} resumes uploaded →`}
+          subtitle={`${resumes.length} resumes`}
           subtitleClass="text-violet-600"
           onClick={() => navigate('/recruiter/candidates')}
         />
         <MetricCard
           icon={Video}
           iconBgClass="bg-[#fff3e8] text-[#ff6b00]"
-          label="Total Sessions"
+          label="Sessions"
           value={sessions.length}
-          subtitle={`${completedSessions.length} completed • ${activeSessions.length} live`}
+          subtitle={`${completedSessions.length} done • ${activeSessions.length} live`}
         />
         <MetricCard
           icon={TrendingUp}
           iconBgClass="bg-emerald-50 text-emerald-600"
           label="Avg Score"
           value={`${avgOverallScore}%`}
-          subtitle="Across evaluated rounds"
         />
         <MetricCard
           icon={FileText}
           iconBgClass="bg-amber-50 text-amber-600"
           label="Templates"
           value={templates.length}
-          subtitle="Manage interview tracks →"
-          subtitleClass="text-amber-700"
           onClick={() => navigate('/recruiter/templates')}
         />
       </div>
@@ -207,14 +201,14 @@ export default function RecruiterDashboard() {
                       onClick={() => navigate(`/candidate/interviews/${s.id}`)}
                       className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5"
                     >
-                      <Eye className="h-3.5 w-3.5" /> Inspect Insights
+                      <Eye className="h-3.5 w-3.5" /> Insights
                     </button>
                     {s.status === 'completed' && (
                       <button
-                        onClick={() => downloadSessionReport(s.id, 'html', 'Candidate report downloaded!')}
+                        onClick={() => navigate(`/candidate/interviews/${s.id}/report`)}
                         className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1.5"
                       >
-                        <Download className="h-3.5 w-3.5" /> Report
+                        <Printer className="h-3.5 w-3.5" /> PDF
                       </button>
                     )}
                   </div>

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, CheckCircle, HelpCircle, ShieldCheck, Sparkles } from 'lucide-react';
 import api from '../../../../lib/api';
-import { downloadSessionReport, formatClockTime } from '../../../../lib/utils';
+import { formatClockTime } from '../../../../lib/utils';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../../../../store/authStore';
 import type { InterviewSession, InterviewQuestion } from '../../../../types';
@@ -95,6 +95,7 @@ export default function InterviewRoom() {
   const lastViolationAtRef = useRef<number>(0);
   const violationCountRef = useRef<number>(0);
   const proctoringLockedRef = useRef<boolean>(false);
+  const isCompletingRef = useRef<boolean>(false);
   const maxWarnings = 3;
 
   const acousticStatsRef = useRef({
@@ -145,24 +146,35 @@ export default function InterviewRoom() {
   const recordingSecondsRef = useRef<number>(0);
   const recordedVideoUrlRef = useRef<string | null>(null);
 
-  const fetchSession = async () => {
+  const getSavedAnswerForQuestion = (
+    q: InterviewQuestion | undefined,
+    responsesList: { question_id: number; answer_text?: string }[]
+  ) => {
+    if (!q) return '';
+    return responsesList.find((r) => r.question_id === q.id)?.answer_text || '';
+  };
+
+  const fetchSession = async (preserveIndex = false): Promise<InterviewSession | null> => {
     try {
       const { data } = await api.get<InterviewSession>(`/interviews/sessions/${sessionId}`);
       if (!isReviewer && data.status === 'pending') {
         navigate(`/candidate/interviews/${sessionId}/check`, { replace: true });
-        return;
+        return null;
       }
       setSession(data);
       if (data.status === 'in_progress') setIsTimerRunning(true);
       const responses = data.responses || [];
       const questions = data.questions || [];
-      if (questions.length > 0) {
+      if (!preserveIndex && questions.length > 0) {
         const nextIdx = questions.findIndex((q) => !responses.some((r) => r.question_id === q.id));
-        if (nextIdx !== -1) setCurrentQuestionIndex(nextIdx);
-        else if (data.status === 'completed') setCurrentQuestionIndex(0);
+        const targetIdx = nextIdx !== -1 ? nextIdx : 0;
+        setCurrentQuestionIndex(targetIdx);
+        setAnswerText(getSavedAnswerForQuestion(questions[targetIdx], responses));
       }
+      return data;
     } catch (err: any) {
       toast.error(err.response?.data?.detail || 'Failed to load interview session');
+      return null;
     } finally {
       setLoading(false);
     }
@@ -789,6 +801,7 @@ export default function InterviewRoom() {
     };
 
     const triggerLock = (type: string, label: string, detail: string, reason: string) => {
+      if (isCompletingRef.current) return;
       const wasAlreadyLocked = proctoringLockedRef.current;
       proctoringLockedRef.current = true;
       setProctoringLockReason(reason);
@@ -824,6 +837,7 @@ export default function InterviewRoom() {
     };
 
     const handleVisibility = () => {
+      if (isCompletingRef.current) return;
       if (document.hidden) {
         visualStatsRef.current.tabSwitchCount += 1;
         triggerLock(
@@ -836,6 +850,7 @@ export default function InterviewRoom() {
     };
 
     const handleBlur = () => {
+      if (isCompletingRef.current) return;
       if (!document.hasFocus()) {
         visualStatsRef.current.tabSwitchCount += 1;
         triggerLock(
@@ -850,6 +865,7 @@ export default function InterviewRoom() {
     const handleFullscreenChange = () => {
       const active = Boolean(document.fullscreenElement);
       setIsFullscreen(active);
+      if (isCompletingRef.current) return;
       if (!active) {
         visualStatsRef.current.fullscreenExitCount += 1;
         triggerLock(
@@ -862,6 +878,7 @@ export default function InterviewRoom() {
     };
 
     const handlePopState = () => {
+      if (isCompletingRef.current) return;
       window.history.pushState({ proctorGuard: true }, '', window.location.href);
       triggerLock(
         'swipe_navigation',
@@ -1262,6 +1279,20 @@ export default function InterviewRoom() {
     });
   };
 
+  const goToQuestion = (
+    idx: number,
+    questionsList = session?.questions || [],
+    responsesList = session?.responses || []
+  ) => {
+    const clampedIdx = Math.max(0, Math.min(idx, Math.max(0, questionsList.length - 1)));
+    setCurrentQuestionIndex(clampedIdx);
+    setAnswerText(getSavedAnswerForQuestion(questionsList[clampedIdx], responsesList));
+    setInterimTranscript('');
+    setAiReply('');
+    setSecondsLeft(120);
+    resetQuestionTelemetry();
+  };
+
   const handleSubmitAnswer = async () => {
     if (!session?.questions?.length) return;
     const currentQuestion = session.questions[currentQuestionIndex];
@@ -1273,11 +1304,15 @@ export default function InterviewRoom() {
     try {
       await submitCurrentAnswer(currentQuestion);
       toast.success('Answer recorded!');
-      await fetchSession();
-      setAnswerText('');
-      resetQuestionTelemetry();
-      setSecondsLeft(120);
-      if (currentQuestionIndex < (session.questions?.length || 1) - 1) setCurrentQuestionIndex((prev) => prev + 1);
+      const updated = await fetchSession(true);
+      const questionsList = updated?.questions || session.questions;
+      const responsesList = updated?.responses || session.responses || [];
+      if (currentQuestionIndex < questionsList.length - 1) {
+        goToQuestion(currentQuestionIndex + 1, questionsList, responsesList);
+      } else {
+        setAnswerText(getSavedAnswerForQuestion(questionsList[currentQuestionIndex], responsesList));
+        setInterimTranscript('');
+      }
     } catch (err: any) {
       toast.error(err.response?.data?.detail || 'Failed to submit response');
     } finally {
@@ -1337,6 +1372,7 @@ export default function InterviewRoom() {
       toast.error('Please submit at least one answer before finishing the interview.');
       return;
     }
+    isCompletingRef.current = true;
     setIsCompleting(true);
     try {
       if (hasUnsavedDraft && activeQuestion) {
@@ -1368,7 +1404,6 @@ export default function InterviewRoom() {
 
       await stopAndUploadVideoRecording();
       stopMediaDevices();
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
       const { data } = await api.post(`/interviews/sessions/${sessionId}/complete`, {
         proctoring_events: proctoringEventsRef.current,
         visual_attention_summary: {
@@ -1392,12 +1427,14 @@ export default function InterviewRoom() {
       setIsTimerRunning(false);
       proctoringLockedRef.current = false;
       setProctoringLocked(false);
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
       toast.success(
         forcedByProctoring
           ? 'Interview ended due to proctoring policy violations.'
           : 'Interview assessment completed!'
       );
     } catch (err: any) {
+      isCompletingRef.current = false;
       toast.error(err.response?.data?.detail || 'Failed to complete interview');
     } finally {
       setIsCompleting(false);
@@ -1425,7 +1462,6 @@ export default function InterviewRoom() {
         session={session}
         userRole={user?.role}
         recordedVideoUrl={recordedVideoUrl}
-        onDownloadReport={(fmt) => downloadSessionReport(session.id, fmt)}
         onDownloadRecording={handleDownloadRecording}
       />
     );
@@ -1479,9 +1515,6 @@ export default function InterviewRoom() {
             )}
             <span className="badge-blue text-xs uppercase">{session.interview_type} Round</span>
             <span className="badge-gray text-xs uppercase">{session.difficulty} Level</span>
-            <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${isConversationalMode ? 'bg-violet-100 text-violet-800' : 'bg-sky-100 text-sky-800'}`}>
-              {isConversationalMode ? 'Conversational Mode' : 'Question-Based Mode'}
-            </span>
           </div>
           <h1 className="text-xl font-bold text-gray-900">{session.title}</h1>
         </div>
@@ -1509,8 +1542,7 @@ export default function InterviewRoom() {
             </>
           )}
           <div className="text-right pl-4 border-l border-gray-200">
-            <div className="text-xs text-gray-500 font-medium">Session Status</div>
-            <StatusBadge status={session.status} className="text-xs mt-0.5 inline-block" />
+            <StatusBadge status={session.status} className="text-xs inline-block" />
           </div>
         </div>
       </div>
@@ -1553,7 +1585,7 @@ export default function InterviewRoom() {
             <div className="flex-1">
               <div className="flex justify-between items-center text-xs text-gray-600 mb-1.5 font-medium">
                 <span>Question {currentQuestionIndex + 1} of {questions.length}</span>
-                <span>{progressPercent}% Complete ({answeredCount}/{questions.length} submitted)</span>
+                <span>{progressPercent}%</span>
               </div>
               <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
                 <div className="bg-brand-600 h-full rounded-full transition-all duration-300" style={{ width: `${progressPercent}%` }} />
@@ -1565,11 +1597,7 @@ export default function InterviewRoom() {
                 return (
                   <button
                     key={q.id}
-                    onClick={() => {
-                      setCurrentQuestionIndex(idx);
-                      setSecondsLeft(120);
-                      resetQuestionTelemetry();
-                    }}
+                    onClick={() => goToQuestion(idx)}
                     className={`h-7 w-7 rounded-lg text-xs font-semibold flex items-center justify-center transition ${
                       currentQuestionIndex === idx
                         ? 'bg-brand-600 text-white'
@@ -1587,19 +1615,13 @@ export default function InterviewRoom() {
 
           {currentQuestion ? (
             <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-5">
-              <div>
-                <div className="flex items-center gap-2 mb-1.5">
-                  <span className="badge-purple text-xs font-semibold">{currentQuestion.category || 'Interview Question'}</span>
-                  {currentQuestion.source && <span className="badge-gray text-xs">{currentQuestion.source}</span>}
-                </div>
-                <h2 className="text-lg font-bold text-gray-900 leading-snug">{currentQuestion.question}</h2>
-              </div>
+              <h2 className="text-lg font-bold text-gray-900 leading-snug">{currentQuestion.question}</h2>
 
               {currentQuestion.expected_keywords && currentQuestion.expected_keywords.length > 0 && (
                 <div className="bg-brand-50 border border-brand-100 rounded-xl p-3.5 space-y-1.5">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-brand-900">
                     <Sparkles className="h-3.5 w-3.5 text-brand-600" />
-                    Reference Concepts (Optional Guide)
+                    Key Concepts
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {currentQuestion.expected_keywords.map((kw, i) => (
@@ -1618,7 +1640,6 @@ export default function InterviewRoom() {
                   recordedVideoUrl={recordedVideoUrl}
                   recordingSeconds={recordingSeconds}
                   isReattempting={isReattempting}
-                  onDownloadReport={(fmt) => downloadSessionReport(session.id, fmt)}
                   onDownloadRecording={handleDownloadRecording}
                   onReattempt={handleReattemptSession}
                 />
@@ -1697,17 +1718,9 @@ export default function InterviewRoom() {
                     }
                     if (aiReply) speakText(aiReply);
                   }}
-                  onPreviousQuestion={() => {
-                    setCurrentQuestionIndex((prev) => prev - 1);
-                    setSecondsLeft(120);
-                    resetQuestionTelemetry();
-                  }}
+                  onPreviousQuestion={() => goToQuestion(currentQuestionIndex - 1)}
                   onSubmitAnswer={handleSubmitAnswer}
-                  onSkipQuestion={() => {
-                    setCurrentQuestionIndex((prev) => prev + 1);
-                    setSecondsLeft(120);
-                    resetQuestionTelemetry();
-                  }}
+                  onSkipQuestion={() => goToQuestion(currentQuestionIndex + 1)}
                 />
               )}
             </div>

@@ -1,4 +1,4 @@
-import { Award, Calendar, Download, History, Play } from 'lucide-react';
+import { Award, Calendar, History, Play, Printer } from 'lucide-react';
 import { StatusBadge } from '../../../../components/ui/StatusBadge';
 import type { InterviewSession } from '../../../../types';
 
@@ -23,7 +23,6 @@ export default function SessionCard({
             <div className="flex flex-wrap items-center gap-2">
               <span className="badge-blue text-xs uppercase font-semibold">{s.interview_type}</span>
               <span className="badge-gray text-xs uppercase font-semibold">{s.difficulty}</span>
-              {s.has_recording && <span className="badge-purple text-xs font-semibold">Video Recorded</span>}
             </div>
             <h3 className="text-xl font-bold text-slate-900 mt-2">{s.title}</h3>
           </div>
@@ -37,7 +36,7 @@ export default function SessionCard({
           </div>
           <div className="flex items-center gap-2">
             <Award className="h-4 w-4 text-slate-400" />
-            Overall Score: <strong className="text-slate-900">{s.overall_score}%</strong>
+            Score: <strong className="text-slate-900">{s.overall_score}%</strong>
           </div>
         </div>
 
@@ -59,8 +58,7 @@ export default function SessionCard({
           <div className="text-xs bg-[#fff9f4] border border-orange-100 rounded-xl p-3 space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-[#c2410c]">
               <History className="h-3.5 w-3.5 text-[#ff6b00]" />
-              Reattempt History ({s.attempt_history.length} previous{' '}
-              {s.attempt_history.length === 1 ? 'attempt' : 'attempts'})
+              History ({s.attempt_history.length})
             </div>
             <div className="flex flex-wrap gap-2 text-[#ea580c]">
               {s.attempt_history.map((att) => (
@@ -79,7 +77,7 @@ export default function SessionCard({
             className="btn-secondary text-xs py-2 px-3.5 flex items-center gap-1.5"
             onClick={() => onDownloadReport(s.id)}
           >
-            <Download className="h-3.5 w-3.5" /> Save Report
+            <Printer className="h-3.5 w-3.5" /> PDF
           </button>
         )}
         {s.status === 'completed' && (
@@ -90,10 +88,10 @@ export default function SessionCard({
         <button className="btn-primary text-xs py-2 px-4 flex items-center gap-1.5" onClick={() => onOpenSession(s)}>
           <Play className="h-3.5 w-3.5" />
           {s.status === 'completed'
-            ? 'View Assessment & Rubrics'
+            ? 'View Report'
             : s.status === 'pending'
-            ? 'System Check & Start'
-            : 'Resume Interview'}
+            ? 'Start'
+            : 'Resume'}
         </button>
       </div>
     </div>

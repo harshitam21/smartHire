@@ -96,11 +96,10 @@ def test_interview_session_workflow(client):
     assert completed_data["overall_score"] > 0
     assert len(completed_data["strengths"]) > 0
 
-def test_resume_to_question_pipeline(client, tmp_path):
-    """End-to-end: upload resume → manually set skills → create session → verify skill-tailored questions."""
+def test_resume_and_mock_interviews_are_independent(client, tmp_path):
+    """Uploading an AI/ML resume must NOT bleed unrelated skills into a Backend Developer mock interview."""
     import io
 
-    # 1. Register candidate
     reg_resp = client.post(
         "/api/v1/auth/register",
         json={
@@ -113,9 +112,8 @@ def test_resume_to_question_pipeline(client, tmp_path):
     token = reg_resp.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
-    # 2. Upload a plain-text resume with known skills
     resume_text = (
-        "Senior Software Engineer with 5 years of experience in Python, FastAPI, React, and Docker."
+        "AI Engineer with experience in PyTorch, OpenCV, LangChain, Pinecone, and Computer Vision."
     )
     upload_resp = client.post(
         "/api/v1/resumes/upload",
@@ -125,12 +123,26 @@ def test_resume_to_question_pipeline(client, tmp_path):
     assert upload_resp.status_code == 201
     resume_id = upload_resp.json()["resume"]["id"]
 
-    # 4. Create interview session linked to resume — should generate skill-tailored questions
+    # Even when resume_id is passed, mock interviews ignore resume skills and stay role-scoped
+    q_resp = client.post(
+        "/api/v1/interviews/generate-questions",
+        headers=headers,
+        json={
+            "interview_type": "technical",
+            "difficulty": "mid",
+            "domain": "Backend Developer",
+            "resume_id": resume_id,
+            "num_questions": 4,
+        },
+    )
+    assert q_resp.status_code == 200
+    assert q_resp.json()["skills_considered"] == []
+
     create_resp = client.post(
         "/api/v1/interviews/sessions",
         headers=headers,
         json={
-            "title": "Resume Pipeline Mock Interview",
+            "title": "Backend Developer",
             "interview_type": "technical",
             "difficulty": "mid",
             "resume_id": resume_id
@@ -141,18 +153,14 @@ def test_resume_to_question_pipeline(client, tmp_path):
     questions = session_data["questions"]
     assert len(questions) >= 3
 
-    # 5. Verify generated questions are tailored to the resume skills (via Gemini AI or fallback)
-    sources = [q.get("source", "") for q in questions]
     all_text = " ".join(
-        f"{q.get('question', '')} {q.get('category', '')} {' '.join(q.get('expected_keywords') or [])}"
+        f"{q.get('question', '')} {q.get('category', '')}"
         for q in questions
     ).lower()
-    has_tailored = any("Tailored from Resume Skill" in s for s in sources) or any(
-        skill in all_text for skill in ("python", "fastapi", "react", "docker")
-    )
-    assert has_tailored, f"Expected skill-tailored questions but got sources={sources}, questions={questions}"
+    for leaked_skill in ("pytorch", "opencv", "langchain", "pinecone", "computer vision"):
+        assert leaked_skill not in all_text, f"Resume skill leaked into Backend Developer interview: {leaked_skill}"
 
-    # 6. Start, answer, and complete the full session for scoring verification
+    # Complete the session for end-to-end scoring verification
     session_id = session_data["id"]
     client.post(f"/api/v1/interviews/sessions/{session_id}/start", headers=headers)
 

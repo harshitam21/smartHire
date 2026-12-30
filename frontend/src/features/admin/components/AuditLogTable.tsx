@@ -23,7 +23,7 @@ export default function AuditLogTable({ logs }: AuditLogTableProps) {
         <div className="flex items-center gap-2">
           <Activity className="h-5 w-5 text-[#ff6b00]" />
           <h2 className="text-xl font-bold text-slate-900">
-            System Activities &amp; Audit Logs ({filteredLogs.length})
+            Audit Logs ({filteredLogs.length})
           </h2>
         </div>
 

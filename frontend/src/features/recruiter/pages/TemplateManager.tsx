@@ -74,10 +74,7 @@ export default function TemplateManager() {
     <div className="space-y-6">
       <div className="flex justify-between items-center">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Interview Templates</h1>
-          <p className="text-sm text-gray-500">
-            Define structured interview tracks with domains, difficulty levels, and assessment rubrics.
-          </p>
+          <h1 className="text-2xl font-bold text-gray-900">Templates</h1>
         </div>
         <button onClick={() => setShowModal(true)} className="btn-primary flex items-center gap-2">
           <Plus className="h-4 w-4" />

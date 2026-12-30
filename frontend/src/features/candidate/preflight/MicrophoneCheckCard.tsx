@@ -26,7 +26,7 @@ export default function MicrophoneCheckCard({
               <Mic className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">2. Microphone Check</h2>
+              <h2 className="text-base font-bold text-slate-900">2. Microphone</h2>
               <p className="text-xs text-slate-500 truncate max-w-[160px]">{micLabel}</p>
             </div>
           </div>
@@ -37,9 +37,9 @@ export default function MicrophoneCheckCard({
 
         <div className="p-3 bg-[#f7f8fa] rounded-xl border border-slate-200/80 space-y-2">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
-            <span>Live Input Level</span>
+            <span>Input Level</span>
             <span className="text-emerald-600">
-              {micPassed ? (micHeardSpeech ? 'Speech Detected' : 'Speak to test') : 'Waiting for mic'}
+              {micPassed ? (micHeardSpeech ? 'Speech Detected' : 'Speak to test') : 'Waiting'}
             </span>
           </div>
           <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
@@ -49,9 +49,6 @@ export default function MicrophoneCheckCard({
             />
           </div>
         </div>
-        <p className="text-[11px] text-slate-500">
-          Web Audio DSP noise suppression (95 Hz high-pass + compressor) is enabled automatically.
-        </p>
       </div>
 
       <button

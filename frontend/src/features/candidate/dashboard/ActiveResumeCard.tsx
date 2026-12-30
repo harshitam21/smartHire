@@ -19,8 +19,7 @@ export default function ActiveResumeCard({ latestResume }: ActiveResumeCardProps
       {latestResume ? (
         <div className="space-y-3.5">
           <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/70">
-            <p className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">Active File</p>
-            <p className="text-sm font-bold text-slate-900 mt-0.5">{latestResume.filename}</p>
+            <p className="text-sm font-bold text-slate-900 truncate">{latestResume.filename}</p>
           </div>
 
           {latestResume.summary && (
@@ -30,7 +29,7 @@ export default function ActiveResumeCard({ latestResume }: ActiveResumeCardProps
           )}
 
           <div>
-            <p className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider mb-2">Extracted Skills</p>
+            <p className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider mb-2">Skills</p>
             <div className="flex flex-wrap gap-1.5">
               {latestResume.skills.slice(0, 10).map((skill, idx) => (
                 <span key={idx} className="badge-blue text-xs px-2.5 py-1">

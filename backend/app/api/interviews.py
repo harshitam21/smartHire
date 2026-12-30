@@ -16,7 +16,6 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models.user import User, UserRole
 from app.models.interview import InterviewTemplate, InterviewSession, SessionStatus
-from app.models.resume import Resume
 from app.schemas.interview import (
     InterviewTemplateCreate, InterviewTemplateOut,
     InterviewSessionCreate, InterviewSessionOut,
@@ -86,36 +85,23 @@ def generate_questions_api(
     db: Session = Depends(get_db)
 ):
     """
-    Generate dynamic mock interview questions based on interview type, difficulty,
-    domain, and optionally extracted skills from a candidate's resume.
+    Generate mock interview questions strictly from interview type, difficulty,
+    and target role/domain (independent of uploaded resumes).
     """
-    skills = []
-    summary = None
-    if req.resume_id:
-        resume = db.query(Resume).filter(Resume.id == req.resume_id).first()
-        if resume:
-            skills = resume.skills or []
-            summary = resume.summary
-    elif current_user.role == UserRole.CANDIDATE:
-        # Pick latest resume if available
-        latest_resume = db.query(Resume).filter(Resume.user_id == current_user.id).order_by(Resume.uploaded_at.desc()).first()
-        if latest_resume:
-            skills = latest_resume.skills or []
-            summary = latest_resume.summary
-
-    questions = generate_interview_questions(
-        interview_type=req.interview_type.value if hasattr(req.interview_type, 'value') else str(req.interview_type),
-        difficulty=req.difficulty.value if hasattr(req.difficulty, 'value') else str(req.difficulty),
-        domain=req.domain,
-        skills=skills,
-        candidate_summary=summary,
-        num_questions=req.num_questions
-    )
+    try:
+        questions = generate_interview_questions(
+            interview_type=req.interview_type.value if hasattr(req.interview_type, 'value') else str(req.interview_type),
+            difficulty=req.difficulty.value if hasattr(req.difficulty, 'value') else str(req.difficulty),
+            domain=req.domain,
+            num_questions=req.num_questions
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
     return {
         "interview_type": req.interview_type,
         "difficulty": req.difficulty,
         "domain": req.domain,
-        "skills_considered": skills,
+        "skills_considered": [],
         "questions": questions
     }
 
@@ -203,29 +189,17 @@ def create_session(
         if tmpl and tmpl.questions:
             questions = tmpl.questions
 
-    # If no questions from template, generate dynamically
+    # If no questions from template, generate strictly from target role/type (independent of resumes)
     if not questions:
-        skills = []
-        summary = None
-        if session_in.resume_id:
-            resume = db.query(Resume).filter(Resume.id == session_in.resume_id).first()
-            if resume:
-                skills = resume.skills or []
-                summary = resume.summary
-        else:
-            latest_resume = db.query(Resume).filter(Resume.user_id == target_candidate_id).order_by(Resume.uploaded_at.desc()).first()
-            if latest_resume:
-                skills = latest_resume.skills or []
-                summary = latest_resume.summary
-
-        questions = generate_interview_questions(
-            interview_type=session_in.interview_type.value if hasattr(session_in.interview_type, 'value') else str(session_in.interview_type),
-            difficulty=session_in.difficulty.value if hasattr(session_in.difficulty, 'value') else str(session_in.difficulty),
-            domain=session_in.title or "Software Engineering",
-            skills=skills,
-            candidate_summary=summary,
-            num_questions=5
-        )
+        try:
+            questions = generate_interview_questions(
+                interview_type=session_in.interview_type.value if hasattr(session_in.interview_type, 'value') else str(session_in.interview_type),
+                difficulty=session_in.difficulty.value if hasattr(session_in.difficulty, 'value') else str(session_in.difficulty),
+                domain=session_in.title or "Software Engineering",
+                num_questions=5
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
 
     session = InterviewSession(
         candidate_id=target_candidate_id,
@@ -376,18 +350,21 @@ def complete_session(
     if current_user.role not in [UserRole.RECRUITER, UserRole.ADMIN] and session.candidate_id != current_user.id:
         raise HTTPException(status_code=403, detail="Not authorized to complete this session")
 
+    # Compute scores using the type-aware AI scoring engine before marking completed
+    session_itype = session.interview_type.value if hasattr(session.interview_type, "value") else str(session.interview_type)
+    try:
+        scores = compute_session_scores(
+            questions=session.questions or [],
+            responses=session.responses or [],
+            proctoring_events=complete_in.proctoring_events if complete_in else [],
+            session_visual_summary=complete_in.visual_attention_summary if complete_in else {},
+            interview_type=session_itype,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
     session.status = SessionStatus.COMPLETED
     session.completed_at = datetime.now(timezone.utc)
-
-    # Compute scores using the type-aware AI scoring engine
-    session_itype = session.interview_type.value if hasattr(session.interview_type, "value") else str(session.interview_type)
-    scores = compute_session_scores(
-        questions=session.questions or [],
-        responses=session.responses or [],
-        proctoring_events=complete_in.proctoring_events if complete_in else [],
-        session_visual_summary=complete_in.visual_attention_summary if complete_in else {},
-        interview_type=session_itype,
-    )
 
     session.communication_score = scores["communication_score"]
     session.confidence_score = scores["confidence_score"]
@@ -767,9 +744,7 @@ async def get_ai_interviewer_reply(
     safe_user_msg = checked["text"]
 
     if not settings.GEMINI_API_KEY:
-        if is_conversational:
-            return {"reply": "Thank you for sharing that context. Could you walk me through what specific impact that had on the team or outcome?"}
-        return {"reply": "Response captured. Please submit when ready or expand your answer."}
+        raise HTTPException(status_code=503, detail="GEMINI_API_KEY is not configured")
 
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
@@ -815,8 +790,8 @@ async def get_ai_interviewer_reply(
         )
         cleaned_reply = sanitize_ai_reply(raw_reply, allow_follow_up=is_conversational)
         return {"reply": cleaned_reply, "guardrail_flags": checked["flags"]}
-    except Exception:
-        return {"reply": "Thank you, please continue with your answer.", "guardrail_flags": checked["flags"]}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI interviewer reply failed: {exc}")
 
 
 @router.post("/sessions/{session_id}/livekit-token")
