@@ -5,6 +5,7 @@ import {
   LogOut, Menu, X, ChevronDown
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
+import api from '../../lib/api';
 import toast from 'react-hot-toast';
 import clsx from 'clsx';
 
@@ -74,7 +75,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
-  const handleLogout = useCallback(() => {
+  const handleLogout = useCallback(async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch { }
     clearAuth();
     toast.success('Logged out successfully');
     navigate('/');

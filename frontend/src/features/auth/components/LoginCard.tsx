@@ -6,11 +6,6 @@ import { useAuthStore } from '../../../store/authStore';
 import toast from 'react-hot-toast';
 import GoogleAuthButton from './GoogleAuthButton';
 
-export const DEMO_ACCOUNTS = [
-  { label: 'Candidate', email: 'candidate@smarthire.ai', password: 'Candidate@12345', role: 'candidate' as const },
-  { label: 'Recruiter', email: 'recruiter@smarthire.ai', password: 'Recruiter@12345', role: 'recruiter' as const },
-];
-
 type PortalRole = 'candidate' | 'recruiter' | 'admin';
 
 interface LoginCardProps {
@@ -39,12 +34,8 @@ export default function LoginCard({
       setSelectedRole(portalMode);
       return;
     }
-    if (!prefillRole) return;
-    setSelectedRole(prefillRole);
-    const match = DEMO_ACCOUNTS.find((a) => a.role === prefillRole);
-    if (match) {
-      setEmail(match.email);
-      setPassword(match.password);
+    if (prefillRole) {
+      setSelectedRole(prefillRole);
     }
   }, [prefillRole, portalMode]);
 
@@ -53,7 +44,7 @@ export default function LoginCard({
     setLoading(true);
     try {
       const { data } = await api.post('/auth/login', {
-        email,
+        email: email.trim(),
         password,
         expected_role: activeRole,
       });
@@ -72,14 +63,6 @@ export default function LoginCard({
     } finally {
       setLoading(false);
     }
-  };
-
-  const fillDemo = (role: 'candidate' | 'recruiter') => {
-    const match = DEMO_ACCOUNTS.find((a) => a.role === role);
-    if (!match) return;
-    setSelectedRole(role);
-    setEmail(match.email);
-    setPassword(match.password);
   };
 
   const switchTab = (role: 'candidate' | 'recruiter') => {
@@ -137,6 +120,7 @@ export default function LoginCard({
           <input
             type="email"
             required
+            autoComplete="email"
             className="input-field"
             placeholder="you@example.com"
             value={email}
@@ -149,8 +133,9 @@ export default function LoginCard({
             <input
               type={showPass ? 'text' : 'password'}
               required
+              autoComplete="current-password"
               className="input-field pr-10"
-              placeholder="••••••••"
+              placeholder="Enter your password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
@@ -190,29 +175,17 @@ export default function LoginCard({
         </div>
       )}
 
-      {activeRole !== 'admin' && (
-        <>
-          <button
-            type="button"
-            onClick={() => fillDemo(activeRole)}
-            className="mt-4 w-full text-xs py-2 px-3 border border-slate-200 rounded-lg hover:bg-slate-50 text-slate-600 font-semibold transition-colors"
+      {activeRole !== 'admin' ? (
+        <p className="text-center text-sm text-slate-500 mt-5">
+          New here?{' '}
+          <Link
+            to={activeRole === 'recruiter' ? '/register?role=recruiter' : '/register'}
+            className="text-[#ff6b00] font-semibold hover:underline"
           >
-            Fill Demo {activeRole === 'candidate' ? 'Candidate' : 'Recruiter'} Credentials
-          </button>
-
-          <p className="text-center text-sm text-slate-500 mt-5">
-            New here?{' '}
-            <Link
-              to={activeRole === 'recruiter' ? '/register?role=recruiter' : '/register'}
-              className="text-[#ff6b00] font-semibold hover:underline"
-            >
-              Create {activeRole === 'recruiter' ? 'recruiter' : 'candidate'} account
-            </Link>
-          </p>
-        </>
-      )}
-
-      {activeRole === 'admin' && (
+            Create {activeRole === 'recruiter' ? 'recruiter' : 'candidate'} account
+          </Link>
+        </p>
+      ) : (
         <p className="mt-4 text-xs text-center text-slate-400">
           Restricted administrator access.
         </p>

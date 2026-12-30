@@ -8,9 +8,9 @@ const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-// Attach JWT token to all requests
+// Attach JWT token from current browser session
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('access_token') || useAuthStore.getState().token;
+  const token = sessionStorage.getItem('access_token') || useAuthStore.getState().token;
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -19,16 +19,23 @@ api.interceptors.request.use((config) => {
 
 let isHandlingUnauthorized = false;
 
-// Handle 401 → clear persisted auth state and return to landing page (except login/auth failures)
+// Handle 401 → clear session and redirect to the right login portal
 api.interceptors.response.use(
   (response) => response,
   (error) => {
     const reqUrl = String(error.config?.url || '');
-    if (error.response?.status === 401 && !reqUrl.includes('/auth/')) {
+    if (error.response?.status === 401 && !reqUrl.includes('/auth/login') && !reqUrl.includes('/auth/register') && !reqUrl.includes('/auth/google')) {
+      const prevRole = useAuthStore.getState().user?.role;
       useAuthStore.getState().clearAuth();
-      if (!isHandlingUnauthorized && window.location.pathname !== '/') {
+      const loginPath =
+        prevRole === 'admin'
+          ? '/admin/login'
+          : prevRole === 'recruiter'
+          ? '/login/recruiter'
+          : '/login/candidate';
+      if (!isHandlingUnauthorized && window.location.pathname !== loginPath && window.location.pathname !== '/') {
         isHandlingUnauthorized = true;
-        window.location.replace('/');
+        window.location.replace(loginPath);
       }
     }
     return Promise.reject(error);

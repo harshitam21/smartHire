@@ -167,3 +167,10 @@ def test_admin_self_registration_blocked_and_portal_login_isolated(client):
         },
     )
     assert right_portal.status_code == 200
+
+    # Logout must revoke the JWT server-side in Redis
+    token = right_portal.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
+    assert client.post("/api/v1/auth/logout", headers=headers).status_code == 200
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401

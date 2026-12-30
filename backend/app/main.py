@@ -11,47 +11,38 @@ from app.models.audit_log import SystemSetting
 from app.api import api_router
 
 def seed_initial_data():
-    """Seed initial demo accounts for Candidate, Recruiter, and Admin if not present."""
+    """Seed default scoring weights; seed demo accounts only outside production."""
     db = SessionLocal()
     try:
-        # Check Admin
-        admin = db.query(User).filter(User.email == "admin@smarthire.ai").first()
-        if not admin:
-            admin = User(
-                email="admin@smarthire.ai",
-                hashed_password=get_password_hash("Admin@12345"),
-                full_name="Platform Administrator",
-                role=UserRole.ADMIN,
-                organization="SmartHire AI Platform",
-                is_active=True
-            )
-            db.add(admin)
-
-        # Check Recruiter
-        recruiter = db.query(User).filter(User.email == "recruiter@smarthire.ai").first()
-        if not recruiter:
-            recruiter = User(
-                email="recruiter@smarthire.ai",
-                hashed_password=get_password_hash("Recruiter@12345"),
-                full_name="Sarah Jenkins",
-                role=UserRole.RECRUITER,
-                organization="TechCorp Talent Partners",
-                is_active=True
-            )
-            db.add(recruiter)
-
-        # Check Candidate
-        candidate = db.query(User).filter(User.email == "candidate@smarthire.ai").first()
-        if not candidate:
-            candidate = User(
-                email="candidate@smarthire.ai",
-                hashed_password=get_password_hash("Candidate@12345"),
-                full_name="Alex Rivera",
-                role=UserRole.CANDIDATE,
-                organization="Apex Engineering College",
-                is_active=True
-            )
-            db.add(candidate)
+        if (settings.ENVIRONMENT or "").lower() != "production":
+            # Development-only sample accounts (never auto-seeded in production)
+            if not db.query(User).filter(User.email == "admin@smarthire.ai").first():
+                db.add(User(
+                    email="admin@smarthire.ai",
+                    hashed_password=get_password_hash("Admin@12345"),
+                    full_name="Platform Administrator",
+                    role=UserRole.ADMIN,
+                    organization="SmartHire AI Platform",
+                    is_active=True
+                ))
+            if not db.query(User).filter(User.email == "recruiter@smarthire.ai").first():
+                db.add(User(
+                    email="recruiter@smarthire.ai",
+                    hashed_password=get_password_hash("Recruiter@12345"),
+                    full_name="Sarah Jenkins",
+                    role=UserRole.RECRUITER,
+                    organization="TechCorp Talent Partners",
+                    is_active=True
+                ))
+            if not db.query(User).filter(User.email == "candidate@smarthire.ai").first():
+                db.add(User(
+                    email="candidate@smarthire.ai",
+                    hashed_password=get_password_hash("Candidate@12345"),
+                    full_name="Alex Rivera",
+                    role=UserRole.CANDIDATE,
+                    organization="Apex Engineering College",
+                    is_active=True
+                ))
 
         # Seed initial system settings
         existing_setting = db.query(SystemSetting).filter(SystemSetting.key == "scoring_weights").first()

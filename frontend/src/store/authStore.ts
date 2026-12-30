@@ -1,6 +1,17 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
 import type { User } from '../types';
+
+function clearLegacyLocalStorageAuth() {
+  try {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('user');
+    localStorage.removeItem('smarthire-auth');
+  } catch { }
+}
+
+// Clear any legacy persistent localStorage sessions once on load
+clearLegacyLocalStorageAuth();
 
 interface AuthState {
   user: User | null;
@@ -18,22 +29,28 @@ export const useAuthStore = create<AuthState>()(
       token: null,
       isAuthenticated: false,
       setAuth: (user, token) => {
-        localStorage.setItem('access_token', token);
+        clearLegacyLocalStorageAuth();
+        sessionStorage.setItem('access_token', token);
         set({ user, token, isAuthenticated: true });
       },
       setUser: (user) => set({ user }),
       clearAuth: () => {
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('user');
+        clearLegacyLocalStorageAuth();
+        try {
+          sessionStorage.removeItem('access_token');
+          sessionStorage.removeItem('user');
+          sessionStorage.removeItem('smarthire-auth');
+        } catch { }
         set({ user: null, token: null, isAuthenticated: false });
       },
     }),
     {
       name: 'smarthire-auth',
+      storage: createJSONStorage(() => sessionStorage),
       partialize: (state) => ({ user: state.user, token: state.token, isAuthenticated: state.isAuthenticated }),
       onRehydrateStorage: () => (state) => {
         if (!state) return;
-        const storedToken = localStorage.getItem('access_token');
+        const storedToken = sessionStorage.getItem('access_token');
         if (state.isAuthenticated && (!storedToken || !state.token || !state.user)) {
           state.clearAuth();
         }

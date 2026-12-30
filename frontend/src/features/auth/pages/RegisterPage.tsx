@@ -79,7 +79,7 @@ export default function RegisterPage() {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Password *</label>
                 <div className="relative">
-                  <input type={showPass ? 'text' : 'password'} required minLength={6} className="input-field pr-10" placeholder="••••••••" value={form.password} onChange={e => setForm({...form, password: e.target.value})} />
+                  <input type={showPass ? 'text' : 'password'} required minLength={8} className="input-field pr-10" placeholder="Minimum 8 characters" value={form.password} onChange={e => setForm({...form, password: e.target.value})} />
                   <button type="button" onClick={() => setShowPass(!showPass)} className="absolute inset-y-0 right-3 flex items-center text-gray-400 hover:text-gray-600">
                     {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>

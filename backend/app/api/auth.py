@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timezone
 import os
 import secrets
 from typing import Optional
@@ -9,13 +9,14 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import get_password_hash, verify_password, create_access_token
+from app.core.redis_client import get_redis_client
+from app.core.security import decode_access_token, get_password_hash, verify_password, create_access_token
 from app.models.user import User, UserRole
 from app.schemas.user import (
     UserCreate, UserLogin, UserUpdate, UserOut, Token,
-    OAuth2LoginRequest, GoogleAuthRequest, PasswordChangeRequest,
+    GoogleAuthRequest, PasswordChangeRequest,
 )
-from app.api.deps import get_current_user, log_activity
+from app.api.deps import get_current_user, log_activity, oauth2_scheme
 
 router = APIRouter()
 
@@ -26,6 +27,11 @@ def register(user_in: UserCreate, request: Request, db: Session = Depends(get_db
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin accounts cannot be self-registered."
+        )
+    if len(user_in.password or "") < 8:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password must be at least 8 characters long."
         )
     existing_user = db.query(User).filter(User.email == user_in.email.lower()).first()
     if existing_user:
@@ -236,49 +242,6 @@ def google_candidate_auth(body: GoogleAuthRequest, request: Request, db: Session
     )
 
 
-@router.post("/oauth2", response_model=Token)
-def oauth2_login(oauth_in: OAuth2LoginRequest, request: Request, db: Session = Depends(get_db)):
-    """OAuth2 Social Authentication (Candidate only — recruiters and admins must use credentials)."""
-    if oauth_in.role and oauth_in.role != UserRole.CANDIDATE:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Social login and sign-up are restricted to candidate accounts.",
-        )
-
-    email = oauth_in.email.lower()
-    user = db.query(User).filter(User.email == email).first()
-
-    if user and user.role != UserRole.CANDIDATE:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Recruiter and admin accounts cannot sign in with social login.",
-        )
-
-    if not user:
-        user = User(
-            email=email,
-            hashed_password=get_password_hash(secrets.token_urlsafe(32)),
-            full_name=oauth_in.full_name,
-            role=UserRole.CANDIDATE,
-            organization="Social Login",
-            is_active=True
-        )
-        db.add(user)
-        db.commit()
-        db.refresh(user)
-        log_activity(db, "OAUTH_USER_CREATED", user_id=user.id, details={"provider": oauth_in.provider}, request=request)
-    else:
-        if not user.is_active:
-            raise HTTPException(status_code=400, detail="User account is deactivated")
-        log_activity(db, "OAUTH_LOGIN", user_id=user.id, details={"provider": oauth_in.provider}, request=request)
-
-    token = create_access_token(subject=user.id, role=user.role.value)
-    return Token(
-        access_token=token,
-        token_type="bearer",
-        user=UserOut.model_validate(user)
-    )
-
 @router.get("/me", response_model=UserOut)
 def get_current_user_profile(current_user: User = Depends(get_current_user)):
     """Get the current authenticated user profile."""
@@ -325,7 +288,22 @@ def change_password(
     return {"message": "Password updated successfully"}
 
 @router.post("/logout")
-def logout(request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Log out current user and create audit trail."""
+def logout(
+    request: Request,
+    token: str = Depends(oauth2_scheme),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Log out current user, revoke JWT jti in Redis, and create audit trail."""
+    payload = decode_access_token(token) or {}
+    jti = payload.get("jti")
+    exp = payload.get("exp")
+    if jti:
+        now_ts = int(datetime.now(timezone.utc).timestamp())
+        ttl = max(60, int(exp - now_ts)) if isinstance(exp, (int, float)) else settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+        try:
+            get_redis_client().setex(f"revoked_jwt:{jti}", ttl, "1")
+        except Exception:
+            pass
     log_activity(db, "USER_LOGOUT", user_id=current_user.id, request=request)
     return {"message": "Successfully logged out"}

@@ -3,6 +3,7 @@ from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.redis_client import get_redis_client
 from app.core.security import decode_access_token
 from app.models.user import User, UserRole
 from app.models.audit_log import AuditLog
@@ -18,7 +19,21 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     payload = decode_access_token(token)
     if payload is None:
         raise credentials_exception
-    
+
+    jti = payload.get("jti")
+    if jti:
+        try:
+            if get_redis_client().exists(f"revoked_jwt:{jti}"):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Session has been logged out. Please sign in again.",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
     user_id_str: str = payload.get("sub")
     if user_id_str is None:
         raise credentials_exception
