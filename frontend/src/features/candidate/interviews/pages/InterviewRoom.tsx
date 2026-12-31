@@ -155,11 +155,13 @@ export default function InterviewRoom() {
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [isUploadingRecording, setIsUploadingRecording] = useState(false);
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
+  const [isLoadingRecording, setIsLoadingRecording] = useState(false);
   const [recordingError, setRecordingError] = useState<string | null>(null);
   const videoRecorderRef = useRef<MediaRecorder | null>(null);
   const videoChunksRef = useRef<Blob[]>([]);
   const recordingSecondsRef = useRef<number>(0);
   const recordedVideoUrlRef = useRef<string | null>(null);
+  const fetchedRecordingForRef = useRef<string | null>(null);
 
   const getSavedAnswerForQuestion = (
     q: InterviewQuestion | undefined,
@@ -379,15 +381,26 @@ export default function InterviewRoom() {
 
   useEffect(() => {
     if (session?.status !== 'completed' || !session?.has_recording || recordedVideoUrl) return;
+    if (fetchedRecordingForRef.current === String(sessionId)) return;
+    fetchedRecordingForRef.current = String(sessionId);
     let cancelled = false;
+    setIsLoadingRecording(true);
+    setRecordingError(null);
     (async () => {
       try {
-        const resp = await api.get(`/interviews/sessions/${sessionId}/recording`, { responseType: 'blob' });
-        if (cancelled || !resp.data || resp.data.size === 0) return;
-        const url = URL.createObjectURL(resp.data);
-        recordedVideoUrlRef.current = url;
-        setRecordedVideoUrl(url);
-      } catch {}
+        const { data } = await api.post<{ ticket: string }>(`/interviews/sessions/${sessionId}/recording-ticket`);
+        if (cancelled || !data?.ticket) return;
+        const baseUrl = String(api.defaults.baseURL || '/api/v1').replace(/\/$/, '');
+        const streamUrl = `${baseUrl}/interviews/sessions/${sessionId}/recording?ticket=${encodeURIComponent(data.ticket)}`;
+        setRecordedVideoUrl(streamUrl);
+      } catch (err: any) {
+        if (!cancelled) {
+          fetchedRecordingForRef.current = null;
+          setRecordingError(err?.response?.data?.detail || 'Could not load video recording.');
+        }
+      } finally {
+        if (!cancelled) setIsLoadingRecording(false);
+      }
     })();
     return () => {
       cancelled = true;
@@ -1348,7 +1361,7 @@ export default function InterviewRoom() {
 
   const handleDownloadRecording = async () => {
     try {
-      if (recordedVideoUrl && !isReviewer) {
+      if (recordedVideoUrl && recordedVideoUrl.startsWith('blob:') && !isReviewer) {
         const a = document.createElement('a');
         a.href = recordedVideoUrl;
         a.download = `smarthire-recording-session-${sessionId}.webm`;
@@ -1358,16 +1371,16 @@ export default function InterviewRoom() {
         toast.success('Camera recording downloaded!');
         return;
       }
-      const resp = await api.get(`/interviews/sessions/${sessionId}/recording`, { responseType: 'blob' });
-      const url = URL.createObjectURL(resp.data);
+      const { data } = await api.post<{ ticket: string }>(`/interviews/sessions/${sessionId}/recording-ticket`);
+      const baseUrl = String(api.defaults.baseURL || '/api/v1').replace(/\/$/, '');
+      const dlUrl = `${baseUrl}/interviews/sessions/${sessionId}/recording?ticket=${encodeURIComponent(data.ticket)}&download=1`;
       const a = document.createElement('a');
-      a.href = url;
+      a.href = dlUrl;
       a.download = `smarthire-recording-session-${sessionId}.webm`;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(url);
-      toast.success('Camera recording downloaded!');
+      toast.success('Camera recording download started!');
     } catch {
       toast.error('No camera recording available to download');
     }
@@ -1488,6 +1501,8 @@ export default function InterviewRoom() {
         session={session}
         userRole={user?.role}
         recordedVideoUrl={recordedVideoUrl}
+        isLoadingRecording={isLoadingRecording}
+        recordingError={recordingError}
         onDownloadRecording={handleDownloadRecording}
       />
     );
@@ -1664,6 +1679,8 @@ export default function InterviewRoom() {
                 <CompletedSummaryCard
                   session={session}
                   recordedVideoUrl={recordedVideoUrl}
+                  isLoadingRecording={isLoadingRecording}
+                  recordingError={recordingError}
                   recordingSeconds={recordingSeconds}
                   isReattempting={isReattempting}
                   onDownloadRecording={handleDownloadRecording}

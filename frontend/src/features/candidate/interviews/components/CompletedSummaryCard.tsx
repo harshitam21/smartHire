@@ -6,6 +6,8 @@ import type { InterviewSession } from '../../../../types';
 interface CompletedSummaryCardProps {
   session: InterviewSession;
   recordedVideoUrl: string | null;
+  isLoadingRecording?: boolean;
+  recordingError?: string | null;
   recordingSeconds: number;
   isReattempting: boolean;
   onDownloadRecording: () => void;
@@ -15,6 +17,8 @@ interface CompletedSummaryCardProps {
 export default function CompletedSummaryCard({
   session,
   recordedVideoUrl,
+  isLoadingRecording = false,
+  recordingError = null,
   recordingSeconds,
   isReattempting,
   onDownloadRecording,
@@ -278,7 +282,7 @@ export default function CompletedSummaryCard({
           </div>
         )}
 
-      {recordedVideoUrl && (
+      {(session.has_recording || recordedVideoUrl) && (
         <div className="bg-white border border-emerald-200 rounded-xl p-3.5 space-y-2.5 text-xs no-print">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-bold text-gray-800">
@@ -294,7 +298,17 @@ export default function CompletedSummaryCard({
               <Download className="h-3.5 w-3.5" /> Download Video
             </button>
           </div>
-          <video src={recordedVideoUrl} controls playsInline className="w-full aspect-video rounded-lg bg-black" />
+          {isLoadingRecording ? (
+            <div className="w-full h-40 rounded-lg bg-slate-900 text-slate-300 flex items-center justify-center text-xs">
+              Loading video player...
+            </div>
+          ) : recordingError ? (
+            <div className="w-full rounded-lg bg-amber-50 border border-amber-200 text-amber-800 p-3 text-xs">
+              {recordingError} Use Download Video to save the file locally.
+            </div>
+          ) : recordedVideoUrl ? (
+            <video src={recordedVideoUrl} controls playsInline preload="metadata" className="w-full aspect-video rounded-lg bg-black" />
+          ) : null}
         </div>
       )}
 

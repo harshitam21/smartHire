@@ -8,6 +8,8 @@ interface ReviewerInsightsViewProps {
   session: InterviewSession;
   userRole?: string;
   recordedVideoUrl?: string | null;
+  isLoadingRecording?: boolean;
+  recordingError?: string | null;
   onDownloadRecording: () => void;
 }
 
@@ -15,6 +17,8 @@ export default function ReviewerInsightsView({
   session,
   userRole,
   recordedVideoUrl,
+  isLoadingRecording = false,
+  recordingError = null,
   onDownloadRecording,
 }: ReviewerInsightsViewProps) {
   const questions: InterviewQuestion[] = session.questions || [];
@@ -74,7 +78,7 @@ export default function ReviewerInsightsView({
         </div>
       </div>
 
-      {recordedVideoUrl && (
+      {(session.has_recording || recordedVideoUrl) && (
         <div className="card space-y-2.5 no-print">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -90,7 +94,17 @@ export default function ReviewerInsightsView({
               <Download className="h-3.5 w-3.5" /> Download Video
             </button>
           </div>
-          <video src={recordedVideoUrl} controls playsInline className="w-full max-h-[420px] rounded-xl bg-black" />
+          {isLoadingRecording ? (
+            <div className="w-full h-48 rounded-xl bg-slate-900 text-slate-300 flex items-center justify-center text-xs">
+              Loading video player...
+            </div>
+          ) : recordingError ? (
+            <div className="w-full rounded-xl bg-amber-50 border border-amber-200 text-amber-800 p-4 text-xs">
+              {recordingError} Use Download Video to save the file locally.
+            </div>
+          ) : recordedVideoUrl ? (
+            <video src={recordedVideoUrl} controls playsInline preload="metadata" className="w-full max-h-[420px] rounded-xl bg-black" />
+          ) : null}
         </div>
       )}
 

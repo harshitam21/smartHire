@@ -5,8 +5,8 @@ import os
 import re
 import uuid
 from typing import Any, Dict, List, Optional
-from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File, Form, Body
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Request, UploadFile, File, Form, Body
 from fastapi.responses import Response, FileResponse
 from pydantic import BaseModel
 import httpx
@@ -16,6 +16,8 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.redis_client import cache_delete, cache_get_json, cache_set_json
+from app.core.security import decode_access_token
+import jwt
 from app.models.user import User, UserRole
 from app.models.resume import Resume
 from app.models.interview import InterviewTemplate, InterviewSession, SessionStatus
@@ -1054,18 +1056,75 @@ async def upload_session_recording(
     }
 
 
-@router.get("/sessions/{session_id}/recording")
-def get_session_recording(
+@router.post("/sessions/{session_id}/recording-ticket")
+def create_recording_ticket(
     session_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Stream or download the recorded camera video for an interview session."""
+    """Mint a short-lived (10 min) signed playback ticket so <video> can stream via HTTP Range requests."""
     session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Interview session not found")
     if current_user.role not in [UserRole.RECRUITER, UserRole.ADMIN] and session.candidate_id != current_user.id:
         raise HTTPException(status_code=403, detail="Not authorized to access this recording")
+    if not session.video_recording_path or not os.path.exists(session.video_recording_path):
+        raise HTTPException(status_code=404, detail="No video recording found for this session")
+
+    exp = datetime.now(timezone.utc) + timedelta(minutes=10)
+    ticket = jwt.encode(
+        {
+            "purpose": "recording_stream",
+            "session_id": session_id,
+            "sub": str(current_user.id),
+            "role": current_user.role.value,
+            "exp": exp,
+        },
+        settings.SECRET_KEY,
+        algorithm=settings.ALGORITHM,
+    )
+    return {"ticket": ticket, "expires_in_seconds": 600}
+
+
+@router.get("/sessions/{session_id}/recording")
+def get_session_recording(
+    session_id: int,
+    request: Request,
+    ticket: Optional[str] = Query(None),
+    download: bool = Query(False),
+    db: Session = Depends(get_db),
+):
+    """Stream inline (HTTP Range) or download the recorded camera video using Bearer JWT or playback ticket."""
+    session = db.query(InterviewSession).filter(InterviewSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Interview session not found")
+
+    authorized = False
+    if ticket:
+        payload = decode_access_token(ticket)
+        if (
+            payload
+            and payload.get("purpose") == "recording_stream"
+            and int(payload.get("session_id", -1)) == session_id
+        ):
+            user_role = str(payload.get("role", "")).lower()
+            user_id = str(payload.get("sub", ""))
+            if user_role in ("recruiter", "admin") or user_id == str(session.candidate_id):
+                authorized = True
+    else:
+        auth_header = request.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            raw_token = auth_header.split(" ", 1)[1].strip()
+            payload = decode_access_token(raw_token)
+            if payload:
+                user_id = str(payload.get("sub", ""))
+                user = db.query(User).filter(User.id == int(user_id)).first() if user_id.isdigit() else None
+                if user and user.is_active:
+                    if user.role in [UserRole.RECRUITER, UserRole.ADMIN] or session.candidate_id == user.id:
+                        authorized = True
+
+    if not authorized:
+        raise HTTPException(status_code=401, detail="Not authorized to access this recording")
 
     if not session.video_recording_path or not os.path.exists(session.video_recording_path):
         raise HTTPException(status_code=404, detail="No video recording found for this session")
@@ -1078,9 +1137,11 @@ def get_session_recording(
         ".ogg": "video/ogg",
     }
     media_type = media_map.get(ext, "video/webm")
+    disposition = "attachment" if download else "inline"
     return FileResponse(
         path=session.video_recording_path,
         media_type=media_type,
         filename=f"smarthire-recording-session-{session_id}{ext}",
+        content_disposition_type=disposition,
     )
 
