@@ -9,7 +9,7 @@ import GoogleAuthButton from './GoogleAuthButton';
 type PortalRole = 'candidate' | 'recruiter' | 'admin';
 
 interface LoginCardProps {
-  prefillRole?: 'candidate' | 'recruiter' | null;
+  prefillRole?: PortalRole | null;
   portalMode?: PortalRole;
   className?: string;
 }
@@ -65,7 +65,7 @@ export default function LoginCard({
     }
   };
 
-  const switchTab = (role: 'candidate' | 'recruiter') => {
+  const switchTab = (role: PortalRole) => {
     setSelectedRole(role);
     setEmail('');
     setPassword('');
@@ -81,7 +81,7 @@ export default function LoginCard({
   return (
     <div className={`bg-white rounded-2xl border border-slate-200 p-6 sm:p-7 shadow-xl shadow-slate-200/60 ${className}`}>
       {!portalMode && (
-        <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl mb-5">
+        <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl mb-5">
           <button
             type="button"
             onClick={() => switchTab('candidate')}
@@ -105,6 +105,18 @@ export default function LoginCard({
           >
             <Users className="h-3.5 w-3.5" />
             Recruiter
+          </button>
+          <button
+            type="button"
+            onClick={() => switchTab('admin')}
+            className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition ${
+              activeRole === 'admin'
+                ? 'bg-white text-emerald-600 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Shield className="h-3.5 w-3.5" />
+            Admin
           </button>
         </div>
       )}

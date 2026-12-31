@@ -45,6 +45,7 @@ export default function App() {
         <Route path="/login" element={<Navigate to="/login/candidate" replace />} />
         <Route path="/login/candidate" element={<RoleLoginPage role="candidate" />} />
         <Route path="/login/recruiter" element={<RoleLoginPage role="recruiter" />} />
+        <Route path="/login/admin" element={<Navigate to="/admin/login" replace />} />
         <Route path="/admin/login" element={<RoleLoginPage role="admin" />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/" element={<RootRedirect />} />

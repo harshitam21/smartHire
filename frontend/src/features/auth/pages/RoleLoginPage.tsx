@@ -35,16 +35,23 @@ export default function RoleLoginPage({ role }: RoleLoginPageProps) {
           <Link to="/" className="inline-flex items-center gap-1 hover:text-slate-900">
             <ArrowLeft className="h-3.5 w-3.5" /> Home
           </Link>
-          {role === 'candidate' && (
-            <Link to="/login/recruiter" className="text-violet-600 hover:underline">
-              Recruiter Login →
-            </Link>
-          )}
-          {role === 'recruiter' && (
-            <Link to="/login/candidate" className="text-[#ff6b00] hover:underline">
-              Candidate Login →
-            </Link>
-          )}
+          <div className="flex items-center gap-3">
+            {role !== 'candidate' && (
+              <Link to="/login/candidate" className="text-[#ff6b00] hover:underline">
+                Candidate Login →
+              </Link>
+            )}
+            {role !== 'recruiter' && (
+              <Link to="/login/recruiter" className="text-violet-600 hover:underline">
+                Recruiter Login →
+              </Link>
+            )}
+            {role !== 'admin' && (
+              <Link to="/admin/login" className="text-emerald-600 hover:underline">
+                Admin Login →
+              </Link>
+            )}
+          </div>
         </div>
       </div>
     </div>
