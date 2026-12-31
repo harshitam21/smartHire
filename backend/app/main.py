@@ -15,7 +15,7 @@ def seed_initial_data():
     db = SessionLocal()
     try:
         if (settings.ENVIRONMENT or "").lower() != "production":
-            # Development-only sample accounts (never auto-seeded in production)
+            # Development-only admin demo account (never auto-seeded in production)
             if not db.query(User).filter(User.email == "admin@smarthire.ai").first():
                 db.add(User(
                     email="admin@smarthire.ai",
@@ -23,24 +23,6 @@ def seed_initial_data():
                     full_name="Platform Administrator",
                     role=UserRole.ADMIN,
                     organization="SmartHire AI Platform",
-                    is_active=True
-                ))
-            if not db.query(User).filter(User.email == "recruiter@smarthire.ai").first():
-                db.add(User(
-                    email="recruiter@smarthire.ai",
-                    hashed_password=get_password_hash("Recruiter@12345"),
-                    full_name="Sarah Jenkins",
-                    role=UserRole.RECRUITER,
-                    organization="TechCorp Talent Partners",
-                    is_active=True
-                ))
-            if not db.query(User).filter(User.email == "candidate@smarthire.ai").first():
-                db.add(User(
-                    email="candidate@smarthire.ai",
-                    hashed_password=get_password_hash("Candidate@12345"),
-                    full_name="Alex Rivera",
-                    role=UserRole.CANDIDATE,
-                    organization="Apex Engineering College",
                     is_active=True
                 ))
 
