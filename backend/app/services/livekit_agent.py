@@ -484,6 +484,9 @@ async def entrypoint(ctx: JobContext) -> None:
         ),
     )
 
+    if not cloud_tts_enabled:
+        session.output.set_audio_enabled(False)
+
     welcome_text = (
         f"Welcome {session_ctx['candidate_name']}. Take a moment to read the prompt on your screen, "
         "and share your answer whenever you're ready."
