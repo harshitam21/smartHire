@@ -31,8 +31,8 @@ class Settings(BaseSettings):
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     REDIS_CACHE_TTL_SECONDS: int = int(os.getenv("REDIS_CACHE_TTL_SECONDS", "300"))
 
-    # Uploads
-    UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", "uploads")
+    # Uploads (Vercel Serverless Functions only allow writes under /tmp)
+    UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", "/tmp/uploads" if os.getenv("VERCEL") else "uploads")
     MAX_UPLOAD_SIZE_MB: int = 10
 
     # CORS (explicit origins only — no wildcard "*" with credentials)
@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "")
     CORS_ORIGIN_REGEX: str = os.getenv(
         "CORS_ORIGIN_REGEX",
-        r"^https://([a-z0-9-]+\.)*(amplifyapp\.com|amplify\.app)$",
+        r"^https://([a-z0-9-]+\.)*(amplifyapp\.com|amplify\.app|vercel\.app)$",
     )
     AUTH_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("AUTH_RATE_LIMIT_PER_MINUTE", "20"))
 
